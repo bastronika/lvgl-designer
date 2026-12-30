@@ -27,4 +27,5 @@ for v in 8 9; do
   echo "== LVGL $v -> WebAssembly"
   make -s -C sim -j"$(nproc)" V="$v" EMSDK="$EMSDK" wasm
 done
+python3 web/siapkan.py mesin
 echo "Siap. Jalankan: python3 web/server.py   (atau layanan systemd lvgl-designer)"

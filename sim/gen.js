@@ -3,6 +3,7 @@
 //   node sim/gen.js contoh <8|9> <folder>   proyek contoh bawaan (Main, Settings)
 //   node sim/gen.js semua  <8|9> <folder>   contoh + layar "All" berisi setiap
 //                                           jenis widget, semua gaya dan event terisi
+//   node sim/gen.js acak   <8|9> <folder>   proyek acak dari env BENIH (untuk mesin/uji.py)
 //   node sim/gen.js json   -     <folder>   proyek JSON dari stdin (dipakai server);
 //                                           divalidasi ketat lebih dulu, versi dari proyek
 //
@@ -14,8 +15,8 @@ const fs = require('fs');
 const path = require('path');
 
 const [mode, verArg, out] = process.argv.slice(2);
-if (!['contoh', 'semua', 'json'].includes(mode) || !out || (mode !== 'json' && !['8', '9'].includes(verArg))) {
-  console.error('pemakaian: node sim/gen.js <contoh|semua> <8|9> <folder>  |  node sim/gen.js json - <folder> < proyek.json');
+if (!['contoh', 'semua', 'acak', 'json'].includes(mode) || !out || (mode !== 'json' && !['8', '9'].includes(verArg))) {
+  console.error('pemakaian: node sim/gen.js <contoh|semua|acak> <8|9> <folder>  |  node sim/gen.js json - <folder> < proyek.json');
   process.exit(2);
 }
 
@@ -116,6 +117,45 @@ function bersihkan(p) {
   return hasil;
 }
 
+/* ---------- proyek acak: tiap jenis widget dengan isian acak ---------- */
+function acak(benih) {
+  const { T, S, mk, uid } = D, proj = D.ambil();
+  const rnd = () => { benih = (benih * 1103515245 + 12345) % 2147483648; return benih / 2147483648; };
+  const r = (a, b) => a + Math.floor(rnd() * (b - a + 1)), satu = l => l[r(0, l.length - 1)], ya = p => rnd() < p;
+  const wrn = () => '#' + [0, 0, 0].map(() => r(0, 255).toString(16).padStart(2, '0')).join('');
+  proj.screens = Array.from({ length: 6 }, (_, i) => ({ id: uid(), name: 'L' + i, bg: ya(.7) ? wrn() : '', kids: [] }));
+  const teksAcak = () => satu(['Suhu 26\u00b0C', '', 'a', 'Baris satu\nBaris dua', '"kutip" \\ 100%', 'Teks yang cukup panjang untuk terpotong atau melipat']);
+  for (const s of proj.screens) {
+    const isi = (l, dalam) => {
+      for (let i = 0, n = r(3, 7); i < n; i++) {
+        const t = satu(Object.keys(T)), w = mk(t), p = w.p;
+        w.x = r(-20, 400); w.y = r(-20, 260);
+        if (ya(.6)) { w.w = r(5, 260); w.h = r(5, 180); }
+        for (const k of ['text', 'ph']) if (k in p) p[k] = teksAcak();
+        for (const k of ['auto', 'chk', 'scroll', 'on', 'one']) if (k in p) p[k] = ya(.5);
+        if (ya(.1)) p.hidden = true;
+        if ('val' in p || t === 'chart') { p.min = r(-50, 20); p.max = ya(.1) ? p.min : r(30, 200); }
+        if ('val' in p) p.val = r(-80, 250);
+        if ('pad' in p) p.pad = r(0, 20);
+        if ('color' in p) p.color = wrn();
+        if ('opts' in p) { p.opts = satu(['A\nB\nC', 'Satu', 'Senin\nSelasa\nRabu\nKamis']); p.sel = r(0, 3); }
+        if (t === 'chart') { p.ctype = satu(['line', 'bar']); p.pts = satu(['20,45,30', '', '1.5,,x,-9', ' 10 , 90 ', '5']); }
+        for (const k of ['bg', 'bc', 'tc', 'ic']) if (ya(.4)) w.s[k] = wrn();
+        if (ya(.4)) w.s.opa = satu([0, 128, 255, '90', '']);
+        if (ya(.4)) w.s.rad = satu([0, 5, 30, 999]);
+        if (ya(.4)) w.s.bw = r(0, 6);
+        if (ya(.5)) w.s.font = satu(S.find(x => x[0] === 'font')[2])[0];
+        if (ya(.4)) w.s.al = satu(['left', 'center', 'right']);
+        if (ya(.6)) w.e = { ev: satu(D.EV)[0], go: ya(.8) ? satu(proj.screens).id : satu(['', 'tidakada']), anim: satu(D.AN)[0] };
+        l.push(w);
+        if (t === 'kb') { const x = s.kids.find(k => k.type === 'ta'); if (x) p.ta = x.id; }
+        if (T[t].cont && dalam < 3) isi(w.kids, dalam + 1);
+      }
+    };
+    isi(s.kids, 0);
+  }
+}
+
 /* ---------- jalankan ---------- */
 let ver = verArg;
 try {
@@ -139,6 +179,7 @@ try {
         if (k === 'kb') w.p.ta = t.kids.find(x => x.type === 'ta').id;
       }
     }
+    if (mode === 'acak') acak(Number(process.env.BENIH) || 1);
     D.ambil().ver = ver;
   }
 } catch (e) {
@@ -150,5 +191,6 @@ const hasil = D.gen();
 const proj = D.ambil();
 fs.mkdirSync(out, { recursive: true });
 for (const f of ['ui.c', 'ui.h']) fs.writeFileSync(path.join(out, f), hasil[f]);
+fs.writeFileSync(path.join(out, 'proyek.json'), JSON.stringify(proj)); // sudah divalidasi pada mode json
 fs.writeFileSync(path.join(out, 'layar.json'), JSON.stringify({ ver, w: proj.w, h: proj.h }));
 console.log(`ui.c/ui.h (${mode}, LVGL v${ver}, ${proj.w}x${proj.h}) -> ${out}`);

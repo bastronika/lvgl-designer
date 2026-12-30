@@ -130,6 +130,7 @@ dialog h3{font:800 22px "Red Hat Display",sans-serif;margin:0 0 10px}
 dialog.run{width:min(1100px,96vw);height:min(780px,92vh);padding:14px;flex-direction:column;gap:10px}
 dialog.run[open]{display:flex}
 .run .row h3{margin:0 auto 0 0}
+#upFix[hidden]{display:none}
 #runIsi{flex:1;min-height:0;display:flex;flex-direction:column}
 #runIsi iframe{flex:1;width:100%;border:1px solid var(--line);border-radius:8px;background:var(--stage)}
 #runIsi pre{min-height:0}
@@ -175,7 +176,8 @@ dialog.run[open]{display:flex}
     <button class="btn" id="imp" title="Muat proyek JSON">Muat</button>
   </div>
   <div class="grp">
-    <button class="btn pri" id="jalan" title="Kompilasi ui.c dengan LVGL asli ke WebAssembly dan jalankan di sini">Jalankan</button>
+    <button class="btn pri" id="jalan" title="Jalankan desain dengan LVGL asli di sini">Jalankan</button>
+    <button class="btn" id="unggah" title="Tulis desain ke board ESP32 lewat USB">Upload ke board</button>
   </div>
 </header>
 
@@ -236,6 +238,17 @@ dialog.run[open]{display:flex}
     <button class="btn" id="runX">Tutup</button>
   </div>
   <div id="runIsi"></div>
+</dialog>
+<dialog class="run" id="up">
+  <div class="row"><h3>Upload ke board</h3><button class="btn" id="upX">Tutup</button></div>
+  <div class="row">
+    <label class="note" for="upP">Board</label><select id="upP"></select>
+    <label class="note" for="upC">Port</label><select id="upC"></select>
+    <button class="btn" id="upR">Cari ulang</button>
+    <button class="btn pri" id="upGo" style="margin-left:auto" disabled>Upload</button>
+  </div>
+  <div class="row"><p class="note" id="upS" role="status"></p><button class="btn" id="upFix" hidden></button></div>
+  <pre id="upL"></pre>
 </dialog>
 <div id="toast"></div>
 
@@ -488,6 +501,8 @@ function gen(){
   const A=v9?{btn:'lv_button_create',img:'lv_image_create',src:'lv_image_set_src',load:'lv_screen_load',loadA:'lv_screen_load_anim',clr:'lv_obj_remove_flag',decl:'LV_IMAGE_DECLARE',an:'LV_SCR_LOAD_ANIM_',fade:'FADE_IN'}
              :{btn:'lv_btn_create',img:'lv_img_create',src:'lv_img_set_src',load:'lv_scr_load',loadA:'lv_scr_load_anim',clr:'lv_obj_clear_flag',decl:'LV_IMG_DECLARE',an:'LV_SCR_LOAD_ANIM_',fade:'FADE_ON'};
   const M='LV_PART_MAIN | LV_STATE_DEFAULT',hx=c=>`lv_color_hex(0x${String(c).replace('#','').toUpperCase()})`,cs=s=>JSON.stringify(String(s??''));
+  /* LVGL membagi dengan (maks-min) dan, pada grafik batang, dengan (jumlah titik-1): keduanya tidak boleh nol. */
+  const mx=p=>+p.max===+p.min?+p.max+1:+p.max;
   const glob=[],cbs=[],fonts=new Set(),imgs=new Set(),funcs=[];
   const CR={obj:'lv_obj_create',btn:A.btn,label:'lv_label_create',slider:'lv_slider_create',sw:'lv_switch_create',cb:'lv_checkbox_create',bar:'lv_bar_create',arc:'lv_arc_create',spin:'lv_spinner_create',led:'lv_led_create',ta:'lv_textarea_create',dd:'lv_dropdown_create',roller:'lv_roller_create',img:A.img,chart:'lv_chart_create',kb:'lv_keyboard_create'};
   const sname=id=>{const s=proj.screens.find(x=>x.id===id);return s?'ui_'+cname(s.name):null};
@@ -505,8 +520,8 @@ function gen(){
         case'obj':add(`lv_obj_set_style_pad_all(${n}, ${+p.pad||0}, ${M});`);if(!p.scroll)add(`${A.clr}(${n}, LV_OBJ_FLAG_SCROLLABLE);`);break;
         case'btn':glob.push(['lv_obj_t *',n+'_label']);add(`${n}_label = lv_label_create(${n});`);add(`lv_label_set_text(${n}_label, ${cs(p.text)});`);add(`lv_obj_center(${n}_label);`);break;
         case'label':add(`lv_label_set_text(${n}, ${cs(p.text)});`);break;
-        case'slider':case'bar':{const f=t==='slider'?'lv_slider':'lv_bar';add(`${f}_set_range(${n}, ${+p.min}, ${+p.max});`);add(`${f}_set_value(${n}, ${+p.val}, LV_ANIM_OFF);`);break}
-        case'arc':add(`lv_arc_set_range(${n}, ${+p.min}, ${+p.max});`);add(`lv_arc_set_value(${n}, ${+p.val});`);break;
+        case'slider':case'bar':{const f=t==='slider'?'lv_slider':'lv_bar';add(`${f}_set_range(${n}, ${+p.min}, ${mx(p)});`);add(`${f}_set_value(${n}, ${+p.val}, LV_ANIM_OFF);`);break}
+        case'arc':add(`lv_arc_set_range(${n}, ${+p.min}, ${mx(p)});`);add(`lv_arc_set_value(${n}, ${+p.val});`);break;
         case'sw':if(p.chk)add(`lv_obj_add_state(${n}, LV_STATE_CHECKED);`);break;
         case'cb':add(`lv_checkbox_set_text(${n}, ${cs(p.text)});`);if(p.chk)add(`lv_obj_add_state(${n}, LV_STATE_CHECKED);`);break;
         case'spin':if(v9)add(`lv_spinner_set_anim_params(${n}, 1000, 60);`);break;
@@ -516,8 +531,8 @@ function gen(){
         case'roller':add(`lv_roller_set_options(${n}, ${cs(p.opts)}, LV_ROLLER_MODE_NORMAL);`);add(`lv_roller_set_selected(${n}, ${+p.sel||0}, LV_ANIM_OFF);`);add(`lv_obj_set_height(${n}, ${w.h});`);break;
         case'img':{const v=cname(p.src||'img_src');imgs.add(v);add(`${A.src}(${n}, &${v});`);break}
         case'chart':{const v=String(p.pts).split(',').map(Number).filter(x=>!isNaN(x));glob.push(['lv_chart_series_t *',n+'_series']);
-          add(`lv_chart_set_type(${n}, ${p.ctype==='bar'?'LV_CHART_TYPE_BAR':'LV_CHART_TYPE_LINE'});`);add(`lv_chart_set_point_count(${n}, ${v.length||1});`);
-          add(`lv_chart_set_range(${n}, LV_CHART_AXIS_PRIMARY_Y, ${+p.min}, ${+p.max});`+(v9?' /* v9.3+: lv_chart_set_axis_range */':''));
+          add(`lv_chart_set_type(${n}, ${p.ctype==='bar'?'LV_CHART_TYPE_BAR':'LV_CHART_TYPE_LINE'});`);add(`lv_chart_set_point_count(${n}, ${Math.max(v.length,p.ctype==='bar'?2:1)});`);
+          add(`lv_chart_set_range(${n}, LV_CHART_AXIS_PRIMARY_Y, ${+p.min}, ${mx(p)});`+(v9?' /* v9.3+: lv_chart_set_axis_range */':''));
           add(`${n}_series = lv_chart_add_series(${n}, ${st.ic?hx(st.ic):'lv_palette_main(LV_PALETTE_BLUE)'}, LV_CHART_AXIS_PRIMARY_Y);`);
           v.forEach(x=>add(`lv_chart_set_next_value(${n}, ${n}_series, ${x});`));break}
         case'kb':{const tw=p.ta&&find(p.ta);if(tw)post.push(`    lv_keyboard_set_textarea(${n}, ui_${cname(tw.w.name)});`);break}
@@ -793,10 +808,16 @@ $('impOk').onclick=()=>{
 let runUrl=null;
 function runPesan(html){$('runIsi').innerHTML=html}
 async function jalankan(){
-  const d=$('run');runUrl=null;$('runTab').disabled=true;$('runUlang').disabled=true;$('runS').textContent='';
-  runPesan('<p class="note">Mengompilasi ui.c dengan LVGL v'+esc(proj.ver)+' ke WebAssembly…</p>');
+  const d=$('run');runUrl=null;save();$('runTab').disabled=true;$('runUlang').disabled=true;$('runS').textContent='';
+  runPesan('<p class="note">Menyiapkan LVGL v'+esc(proj.ver)+'…</p>');
   if(!d.open)d.showModal();
   try{
+    /* Simulator siap pakai membaca proyek dari localStorage; kompilasi hanya bila ia belum dibangun. */
+    const siap='mesin/'+(proj.ver==='8'?'8':'9')+'/index.html';
+    if(await fetch(siap).then(r=>r.ok,()=>false)){
+      runUrl=siap;$('runS').textContent='LVGL v'+proj.ver+' · '+proj.w+'×'+proj.h;
+      runPesan('<iframe src="'+siap+'" title="Simulator LVGL"></iframe>');
+      $('runTab').disabled=false;return}
     const r=await fetch('api/jalankan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(proj)});
     const j=await r.json().catch(()=>({galat:'Balasan server tidak terbaca (HTTP '+r.status+').'}));
     if(!r.ok||!j.url){runPesan('<p class="note" style="color:#ffb4a6">Gagal menjalankan (HTTP '+r.status+').</p><pre>'+esc(j.galat||'')+'</pre>');return}
@@ -814,8 +835,65 @@ $('runTab').onclick=()=>{if(runUrl)window.open(runUrl,'_blank','noopener')};
 $('runX').onclick=()=>$('run').close();
 $('run').addEventListener('close',()=>runPesan(''));  /* lepas iframe agar wasm berhenti */
 
+/* ---------- upload ke board (web/server.py + PlatformIO, hanya localhost) ---------- */
+let papan={},upJalan=false;
+const upGagal=t=>{$('upS').textContent=t;$('upS').style.color='#ffb4a6'};
+const upInfo=t=>{$('upS').textContent=t;$('upS').style.color=''};
+function upCek(){
+  const b=papan[$('upP').value],port=$('upC').value;$('upFix').hidden=true;$('upGo').disabled=true;
+  if(upJalan||!b)return;
+  if(proj.ver!==b.ver||proj.w!==b.w||proj.h!==b.h){
+    upGagal('Desain ini LVGL v'+proj.ver+' '+proj.w+'×'+proj.h+', board butuh LVGL v'+b.ver+' '+b.w+'×'+b.h+'.');
+    $('upFix').textContent='Ubah ke v'+b.ver+' '+b.w+'×'+b.h;$('upFix').hidden=false;return}
+  if(!port){upGagal('Board tidak terdeteksi. Colokkan kabel USB data, lalu tekan Cari ulang.');return}
+  upInfo('Firmware yang ada di board akan ditimpa.');$('upGo').disabled=false;
+}
+async function upCari(){
+  upInfo('Mencari board…');$('upGo').disabled=true;$('upFix').hidden=true;
+  try{
+    const r=await fetch('api/board'),j=await r.json();
+    if(!r.ok){upGagal(j.galat);return}
+    if(!j.pio){upGagal('PlatformIO tidak ditemukan di komputer ini.');return}
+    papan=j.papan;const p0=$('upP').value,c0=$('upC').value;
+    $('upP').innerHTML=Object.entries(papan).map(([k,b])=>'<option value="'+esc(k)+'">'+esc(b.nama)+'</option>').join('');
+    $('upC').innerHTML=j.port.map(p=>'<option value="'+esc(p.port)+'">'+esc(p.nama)+'</option>').join('')||'<option value="">(tidak ada)</option>';
+    if(papan[p0])$('upP').value=p0;
+    if(j.port.some(p=>p.port===c0))$('upC').value=c0;
+    upCek();
+  }catch(e){upGagal('Server tidak bisa dihubungi. Buka designer lewat jalankan.bat, bukan sebagai berkas lokal.')}
+}
+async function upPantau(){
+  upJalan=true;$('upGo').disabled=true;$('upR').disabled=true;const t0=Date.now();let putus=0;
+  for(;;){
+    let j;
+    try{j=await(await fetch('api/upload')).json();putus=0}
+    catch(e){if(++putus>5){upGagal('Hubungan ke server terputus.');break}await new Promise(r=>setTimeout(r,1000));continue}
+    const L=$('upL'),bawah=L.scrollTop+L.clientHeight>=L.scrollHeight-30;
+    L.textContent=j.log;if(bawah)L.scrollTop=L.scrollHeight;
+    if(!j.jalan){j.ok?upInfo('Berhasil. Board sedang menyala ulang dengan desain ini.'):upGagal('Upload gagal. Penyebabnya ada di bagian akhir log.');break}
+    upInfo(j.tahap+'… '+Math.round((Date.now()-t0)/1000)+' dtk');
+    await new Promise(r=>setTimeout(r,700));
+  }
+  upJalan=false;$('upR').disabled=false;$('upGo').disabled=!$('upC').value;
+}
+$('unggah').onclick=async()=>{$('up').showModal();if(upJalan)return;
+  try{const r=await fetch('api/upload');if(r.ok&&(await r.json()).jalan){upPantau();return}}catch(e){}
+  $('upL').textContent='';upCari()};
+$('upX').onclick=()=>$('up').close();
+$('upR').onclick=upCari;$('upP').onchange=upCek;$('upC').onchange=upCek;
+$('upFix').onclick=()=>{const b=papan[$('upP').value];commit();proj.ver=b.ver;proj.w=b.w;proj.h=b.h;renderAll();fit();upCek()};
+$('upGo').onclick=async()=>{
+  $('upGo').disabled=true;$('upL').textContent='';upInfo('Memulai…');
+  try{
+    const r=await fetch('api/upload',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({proyek:proj,papan:$('upP').value,port:$('upC').value})});
+    const j=await r.json();
+    if(!r.ok){upGagal(j.galat);$('upGo').disabled=false;return}
+    upPantau();
+  }catch(e){upGagal('Server tidak bisa dihubungi.');$('upGo').disabled=false}
+};
+
 addEventListener('keydown',e=>{
-  if(e.target.closest('input,textarea,select')||dlg.open||$('run').open)return;
+  if(e.target.closest('input,textarea,select')||dlg.open||$('run').open||$('up').open)return;
   const c=e.ctrlKey||e.metaKey,k=e.key.toLowerCase();
   if(c&&k==='z'){e.preventDefault();e.shiftKey?redo():undo();return}
   if(c&&k==='y'){e.preventDefault();redo();return}

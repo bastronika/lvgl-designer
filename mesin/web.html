@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Simulator LVGL</title>
+<style>
+:root{color-scheme:dark;--bg:#070d26;--mut:#a3aedc;--red:#ffb4a6}
+html,body{height:100%;margin:0}
+body{background:var(--bg);display:grid;place-items:center;font:14px/1.4 system-ui,sans-serif;color:var(--mut);overflow:hidden}
+#canvas{display:block;width:var(--cw,auto)!important;height:var(--ch,auto)!important;image-rendering:pixelated;touch-action:none;outline:none;box-shadow:0 0 0 1px #33427f}
+#st{position:fixed;inset:0;display:grid;place-items:center;pointer-events:none}
+#st.galat{color:var(--red)}
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+<div id="st">Memuat LVGL…</div>
+<script>
+var st = document.getElementById('st');
+var ukuran;
+function galat(t) { st.className = 'galat'; st.textContent = t; if (!st.isConnected) document.body.append(st); }
+/* Designer menyimpan proyeknya di localStorage; halaman ini membacanya dari sana. */
+function proyek() {
+  try { return JSON.parse(localStorage.getItem('lvgl-designer-v1')).proj; } catch (e) { return null; }
+}
+function tampil(p) {
+  var g = Module.ccall('dsm_muat', 'string', ['string'], [JSON.stringify(p)]);
+  if (g) galat('Desain tidak bisa ditampilkan: ' + g); else { st.remove(); pas(); }
+}
+/* Ikut berubah saat desain diedit di tab lain. */
+var tunda;
+window.addEventListener('storage', function (e) {
+  if (e.key !== 'lvgl-designer-v1') return;
+  clearTimeout(tunda);
+  tunda = setTimeout(function () {
+    var p = proyek();
+    if (!p || !ukuran) return;
+    if (p.w + 'x' + p.h !== ukuran || location.pathname.indexOf('/' + p.ver + '/') < 0)
+      location.replace('../' + (p.ver === '8' ? '8' : '9') + '/index.html');
+    else tampil(p);
+  }, 200);
+});
+var Module = {
+  canvas: document.getElementById('canvas'),
+  print: function (t) { console.log(t); },
+  printErr: function (t) { console.warn(t); },
+  onRuntimeInitialized: function () {
+    var p = proyek();
+    if (!p) { galat('Tidak ada desain. Buka simulator dari designer.'); return; }
+    ukuran = p.w + 'x' + p.h;
+    Module.ccall('dsm_mulai', null, ['number', 'number'], [p.w, p.h]);
+    tampil(p);
+  },
+  onAbort: function (e) { st.className = 'galat'; st.textContent = 'Simulator berhenti: ' + e; }
+};
+/* Skala kanvas mengikuti jendela; SDL memetakan ulang koordinat sentuh. */
+function pas() {
+  var c = Module.canvas, k = Math.min(innerWidth / c.width, innerHeight / c.height);
+  if (k >= 2) k = Math.floor(k);  /* mulai 2x: kelipatan bulat agar piksel tetap kotak rata */
+  document.documentElement.style.setProperty('--cw', Math.floor(c.width * k) + 'px');
+  document.documentElement.style.setProperty('--ch', Math.floor(c.height * k) + 'px');
+}
+window.addEventListener('resize', function () { if (!st.isConnected) pas(); });
+window.addEventListener('error', function (e) { st.className = 'galat'; st.textContent = 'Galat: ' + e.message; });
+</script>
+{{{ SCRIPT }}}
+</body>
+</html>

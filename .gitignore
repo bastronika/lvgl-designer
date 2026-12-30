@@ -8,3 +8,9 @@ sim/hasil/
 
 # server web: hasil build simulator wasm
 web/cache/
+mesin/build/
+
+# firmware board: hasil build dan ui.c yang ditulis server
+.pio/
+firmware/*/src/ui/
+__pycache__/

@@ -18,10 +18,18 @@ dikompilasi (`#error`) bila belum.
 
 ## Simulator web (WebAssembly)
 
-Tombol **Jalankan** di designer mengompilasi desain dengan LVGL asli ke
-WebAssembly dan menjalankannya di dialog (atau tab baru), bisa diklik dan
-disentuh seperti di perangkat. Butuh designer dibuka dari server, bukan
-sebagai berkas lokal.
+Tombol **Jalankan** menampilkan desain dengan LVGL asli di dialog (atau tab
+baru, yang ikut berubah saat desain diedit), bisa diklik dan disentuh seperti
+di perangkat. Butuh designer dibuka dari server, bukan sebagai berkas lokal.
+
+Yang berjalan adalah **mesin** di `mesin/`: satu program LVGL yang membangun UI
+langsung dari JSON proyek, tanpa kompilasi per desain. Mesin yang sama dipakai
+firmware board. `mesin/mesin.c` dan `gen()` di `index.html` harus menghasilkan
+tampilan yang sama; setiap mengubah salah satunya, jalankan:
+
+```bash
+python mesin/uji.py      # bandingkan ui.c dan mesin piksel demi piksel, LVGL 8 dan 9
+```
 
 ```bash
 ./web/siapkan.sh            # sekali: Emscripten 3.1.74 + LVGL 8/9 versi wasm
@@ -35,7 +43,7 @@ Di Jetson ini server berjalan sebagai layanan `lvgl-designer`
 systemctl --user restart lvgl-designer   # setelah mengubah index.html / sim/
 ```
 
-Cara kerja: peramban mengirim **JSON proyek** (bukan kode C) ke
+Bila mesin belum dibangun, designer memakai cara lama: peramban mengirim **JSON proyek** (bukan kode C) ke
 `POST /api/jalankan`. Server memvalidasinya di `sim/gen.js` (setiap nilai yang
 disalin mentah ke C, seperti warna, font, perataan, animasi, dan posisi,
 diperiksa ketat), membangkitkan `ui.c` dengan generator yang sama, lalu
@@ -49,6 +57,35 @@ sedangkan Ubuntu 20.04 membawa 3.8.
 
 Server tidak memakai login. Siapa pun di jaringan yang bisa membuka port 8850
 bisa memakai designer dan memicu kompilasi.
+
+### Windows
+
+Klik dua kali `jalankan.bat`. Pertama kali ia menjalankan `web/siapkan.py`
+(Emscripten 3.1.74 + LVGL 8/9, tanpa make/WSL), lalu menyalakan server di
+`http://localhost:8850` dan membuka peramban. Butuh Python 3, Node.js, dan git.
+Di Windows server hanya mendengarkan di localhost; ubah lewat `LVGL_HOST`.
+
+## Upload ke board ESP32
+
+Tombol **Upload ke board** menulis firmware siap pakai dan JSON desain lewat
+USB. Bagian yang sudah sama di board dilewati, jadi setelah upload pertama
+hanya desainnya yang ditulis. Firmware lama di board ditimpa. Firmware dibangun
+dengan PlatformIO pada upload pertama atau setelah sumbernya berubah.
+
+Board yang didukung ada di `firmware/papan.json`:
+
+| Board | LVGL | Ukuran desain |
+| --- | --- | --- |
+| ESP32-S3 RGB 800x480 + GT911 (flash 16 MB, PSRAM OPI 8 MB) | 9 (9.5.0) | 800x480 |
+
+Menambah board: buat proyek PlatformIO di `firmware/<id>/` dengan env `mesin`
+dan tabel partisi yang sama, sesuaikan `panel.cpp`, lalu daftarkan di
+`papan.json`. `web/flash.py` saat ini khusus ESP32-S3 dengan flash 16 MB.
+
+Upload hanya diterima dari komputer tempat server berjalan, walaupun designer
+dibuka untuk jaringan. Widget Image tampil sebagai papan catur, dan event
+hanya bisa pindah layar. Untuk logika alat, ambil `ui.c`/`ui.h` dari tab Kode C
+(contohnya env `esp32s3` di proyek firmware yang sama).
 
 ## Uji di simulator native (SDL)
 

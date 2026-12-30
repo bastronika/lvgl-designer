@@ -1,0 +1,347 @@
+/* Urutan panggilan di sini sengaja mengikuti gen() di index.html baris demi
+ * baris. Mengubah salah satunya berarti mengubah keduanya, lalu jalankan
+ * uji.py. Nama API memakai ejaan LVGL 8; LVGL 9 menyediakan aliasnya. */
+#include "mesin.h"
+#include "cJSON.h"
+#if LVGL_VERSION_MAJOR >= 9
+#include "src/display/lv_display_private.h" /* prev_scr, lihat mesin_muat() */
+#endif
+#include <stdlib.h>
+#include <string.h>
+
+#define MAKS_LAYAR 32
+#define MAKS_DALAM 17
+#define UTAMA (LV_PART_MAIN | LV_STATE_DEFAULT)
+
+typedef struct { const char * id; lv_obj_t * o; } ta_t;
+typedef struct { lv_obj_t * kb; const char * ta; } kb_t;
+
+static lv_obj_t * layar[MAKS_LAYAR];
+static int jumlah;
+
+/* keadaan selama satu kali muat */
+static lv_obj_t * baru[MAKS_LAYAR];
+static const cJSON * daftar_layar;
+static ta_t * ta; static int n_ta;
+static kb_t * kb; static int n_kb;
+static const char * galat;
+
+/* ---------- pembacaan JSON ---------- */
+static const cJSON * ambil(const cJSON * o, const char * k) { return cJSON_GetObjectItemCaseSensitive(o, k); }
+
+static const char * teks(const cJSON * o, const char * k)
+{
+    const cJSON * v = ambil(o, k);
+    return cJSON_IsString(v) ? v->valuestring : "";
+}
+
+static bool kosong(const cJSON * o, const char * k)
+{
+    const cJSON * v = ambil(o, k);
+    return !v || cJSON_IsNull(v) || (cJSON_IsString(v) && !v->valuestring[0]);
+}
+
+static int32_t batasi(double d)
+{
+    if(!(d > -1e6)) return d == d ? -1000000 : 0;
+    return d < 1e6 ? (int32_t)d : 1000000;
+}
+
+static int32_t angka(const cJSON * o, const char * k)
+{
+    const cJSON * v = ambil(o, k);
+    if(cJSON_IsNumber(v)) return batasi(v->valuedouble);
+    if(cJSON_IsString(v)) return batasi(strtod(v->valuestring, NULL));
+    return cJSON_IsTrue(v) ? 1 : 0;
+}
+
+/* LVGL membagi dengan (maks-min): tidak boleh nol. */
+static int32_t maks(const cJSON * p) { return angka(p, "max") == angka(p, "min") ? angka(p, "max") + 1 : angka(p, "max"); }
+
+static bool benar(const cJSON * o, const char * k) { return cJSON_IsTrue(ambil(o, k)); }
+
+static lv_color_t warna(const char * s) { return lv_color_hex((uint32_t)strtoul(s[0] == '#' ? s + 1 : s, NULL, 16)); }
+
+/* ---------- sumber daya ---------- */
+static const lv_font_t * font(int32_t px)
+{
+    switch(px) {
+#define F(n) case n: return &lv_font_montserrat_##n;
+        F(8) F(10) F(12) F(14) F(16) F(18) F(20) F(22) F(24) F(26) F(28) F(30) F(32) F(36) F(40) F(48)
+#undef F
+    }
+    return NULL;
+}
+
+/* Designer hanya menyimpan nama gambar, jadi semua gambar diganti papan catur. */
+#define SISI 32
+static uint32_t piksel[SISI * SISI];
+static const lv_img_dsc_t gambar = {
+#if LVGL_VERSION_MAJOR >= 9
+    .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888, .w = SISI, .h = SISI, .stride = SISI * 4 },
+#else
+    .header = { .cf = LV_IMG_CF_TRUE_COLOR_ALPHA, .w = SISI, .h = SISI },
+#endif
+    .data_size = sizeof(piksel), .data = (const uint8_t *)piksel
+};
+
+/* ---------- event: pindah layar ---------- */
+static const struct { const char * nama; lv_scr_load_anim_t a; } ANIM[] = {
+    {"none", LV_SCR_LOAD_ANIM_NONE}, {"fade", LV_SCR_LOAD_ANIM_FADE_IN},
+    {"left", LV_SCR_LOAD_ANIM_MOVE_LEFT}, {"right", LV_SCR_LOAD_ANIM_MOVE_RIGHT},
+    {"top", LV_SCR_LOAD_ANIM_MOVE_TOP}, {"bottom", LV_SCR_LOAD_ANIM_MOVE_BOTTOM},
+};
+
+static void pindah(lv_event_t * e)
+{
+    uintptr_t d = (uintptr_t)lv_event_get_user_data(e);
+    int tujuan = d & 0xff, a = d >> 8;
+    if(tujuan >= jumlah) return;
+    if(a) lv_scr_load_anim(layar[tujuan], ANIM[a].a, 300, 0, false);
+    else lv_scr_load(layar[tujuan]);
+}
+
+static void pasang_event(lv_obj_t * o, const cJSON * e)
+{
+    const char * go = teks(e, "go");
+    if(!go[0]) return;
+    int tujuan = 0;
+    const cJSON * s;
+    cJSON_ArrayForEach(s, daftar_layar) {
+        if(strcmp(teks(s, "id"), go) == 0) break;
+        tujuan++;
+    }
+    if(!s) return;
+    const char * ev = teks(e, "ev");
+    lv_event_code_t kode = LV_EVENT_CLICKED;
+    if(strcmp(ev, "value") == 0) kode = LV_EVENT_VALUE_CHANGED;
+    else if(strcmp(ev, "pressed") == 0) kode = LV_EVENT_PRESSED;
+    else if(strcmp(ev, "released") == 0) kode = LV_EVENT_RELEASED;
+    uintptr_t a = 0;
+    for(unsigned i = 0; i < sizeof(ANIM) / sizeof(ANIM[0]); i++)
+        if(strcmp(teks(e, "anim"), ANIM[i].nama) == 0) a = i;
+    lv_obj_add_event_cb(o, pindah, kode, (void *)(a << 8 | (uintptr_t)tujuan));
+}
+
+/* ---------- widget ---------- */
+static void grafik(lv_obj_t * o, const cJSON * p, const char * ic)
+{
+    /* Sama dengan split(',').map(Number): bagian kosong = 0, bukan angka = dilewati. */
+    const char * s = teks(p, "pts");
+    int n = 0;
+    for(int tahap = 0; tahap < 2; tahap++) {
+        lv_chart_series_t * seri = NULL;
+        if(tahap) {
+            bool batang = strcmp(teks(p, "ctype"), "bar") == 0;
+            if(batang && n < 2) n = 2; /* LVGL membagi dengan (n-1) */
+            lv_chart_set_type(o, batang ? LV_CHART_TYPE_BAR : LV_CHART_TYPE_LINE);
+            lv_chart_set_point_count(o, n ? n : 1);
+            lv_chart_set_range(o, LV_CHART_AXIS_PRIMARY_Y, angka(p, "min"), maks(p));
+            seri = lv_chart_add_series(o, ic[0] ? warna(ic) : lv_palette_main(LV_PALETTE_BLUE), LV_CHART_AXIS_PRIMARY_Y);
+        }
+        for(const char * q = s;; q++) {
+            char * akhir;
+            double d = strtod(q, &akhir);
+            if(akhir == q) d = 0;
+            akhir += strspn(akhir, " \t\r\n");
+            if(*akhir == ',' || !*akhir) {
+                if(tahap) lv_chart_set_next_value(o, seri, batasi(d));
+                else n++;
+            }
+            q = strchr(akhir, ',');
+            if(!q) break;
+        }
+    }
+}
+
+/* Posisi dan ukuran, langsung setelah objek dibuat: beberapa setelan sesudahnya
+ * (mis. textarea satu baris) mengubah tinggi lagi. */
+static void ukuran(lv_obj_t * o, const cJSON * w, bool isi)
+{
+    lv_obj_set_pos(o, angka(w, "x"), angka(w, "y"));
+    if(isi) lv_obj_set_size(o, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    else lv_obj_set_size(o, angka(w, "w"), angka(w, "h"));
+}
+
+static lv_obj_t * buat(const char * t, lv_obj_t * induk, const cJSON * w, const cJSON * p, const char * ic)
+{
+    lv_obj_t * o;
+#define JENIS(n) (strcmp(t, n) == 0)
+    if(JENIS("obj")) {
+        o = lv_obj_create(induk); ukuran(o, w, false);
+        lv_obj_set_style_pad_all(o, angka(p, "pad"), UTAMA);
+        if(!benar(p, "scroll")) lv_obj_clear_flag(o, LV_OBJ_FLAG_SCROLLABLE);
+    }
+    else if(JENIS("btn")) {
+        o = lv_btn_create(induk); ukuran(o, w, false);
+        lv_obj_t * l = lv_label_create(o);
+        lv_label_set_text(l, teks(p, "text"));
+        lv_obj_center(l);
+    }
+    else if(JENIS("label")) { o = lv_label_create(induk); ukuran(o, w, benar(p, "auto")); lv_label_set_text(o, teks(p, "text")); }
+    else if(JENIS("slider")) {
+        o = lv_slider_create(induk); ukuran(o, w, false);
+        lv_slider_set_range(o, angka(p, "min"), maks(p));
+        lv_slider_set_value(o, angka(p, "val"), LV_ANIM_OFF);
+    }
+    else if(JENIS("bar")) {
+        o = lv_bar_create(induk); ukuran(o, w, false);
+        lv_bar_set_range(o, angka(p, "min"), maks(p));
+        lv_bar_set_value(o, angka(p, "val"), LV_ANIM_OFF);
+    }
+    else if(JENIS("arc")) {
+        o = lv_arc_create(induk); ukuran(o, w, false);
+        lv_arc_set_range(o, angka(p, "min"), maks(p));
+        lv_arc_set_value(o, angka(p, "val"));
+    }
+    else if(JENIS("sw")) { o = lv_switch_create(induk); ukuran(o, w, false); if(benar(p, "chk")) lv_obj_add_state(o, LV_STATE_CHECKED); }
+    else if(JENIS("cb")) {
+        o = lv_checkbox_create(induk); ukuran(o, w, benar(p, "auto"));
+        lv_checkbox_set_text(o, teks(p, "text"));
+        if(benar(p, "chk")) lv_obj_add_state(o, LV_STATE_CHECKED);
+    }
+    else if(JENIS("spin")) {
+#if LVGL_VERSION_MAJOR >= 9
+        o = lv_spinner_create(induk); ukuran(o, w, false);
+        lv_spinner_set_anim_params(o, 1000, 60);
+#else
+        o = lv_spinner_create(induk, 1000, 60); ukuran(o, w, false);
+#endif
+    }
+    else if(JENIS("led")) {
+        o = lv_led_create(induk); ukuran(o, w, false);
+        lv_led_set_color(o, warna(teks(p, "color")));
+        if(benar(p, "on")) lv_led_on(o); else lv_led_off(o);
+    }
+    else if(JENIS("ta")) {
+        o = lv_textarea_create(induk); ukuran(o, w, false);
+        if(benar(p, "one")) lv_textarea_set_one_line(o, true);
+        if(!kosong(p, "ph")) lv_textarea_set_placeholder_text(o, teks(p, "ph"));
+        lv_textarea_set_text(o, teks(p, "text"));
+    }
+    else if(JENIS("dd")) {
+        o = lv_dropdown_create(induk); ukuran(o, w, false);
+        lv_dropdown_set_options(o, teks(p, "opts"));
+        lv_dropdown_set_selected(o, angka(p, "sel"));
+    }
+    else if(JENIS("roller")) {
+        o = lv_roller_create(induk); ukuran(o, w, false);
+        lv_roller_set_options(o, teks(p, "opts"), LV_ROLLER_MODE_NORMAL);
+        lv_roller_set_selected(o, angka(p, "sel"), LV_ANIM_OFF);
+        lv_obj_set_height(o, angka(w, "h"));
+    }
+    else if(JENIS("img")) { o = lv_img_create(induk); ukuran(o, w, false); lv_img_set_src(o, &gambar); }
+    else if(JENIS("chart")) { o = lv_chart_create(induk); ukuran(o, w, false); grafik(o, p, ic); }
+    else if(JENIS("kb")) { o = lv_keyboard_create(induk); ukuran(o, w, false); }
+    else return NULL;
+    return o;
+}
+
+static void gaya(lv_obj_t * o, const char * t, const cJSON * s)
+{
+    const char * v = teks(s, "bg");
+    if(v[0]) {
+        lv_obj_set_style_bg_color(o, warna(v), UTAMA);
+        lv_obj_set_style_bg_opa(o, kosong(s, "opa") ? 255 : angka(s, "opa"), UTAMA);
+    }
+    else if(!kosong(s, "opa")) lv_obj_set_style_bg_opa(o, angka(s, "opa"), UTAMA);
+    if(!kosong(s, "rad")) lv_obj_set_style_radius(o, angka(s, "rad") >= 999 ? LV_RADIUS_CIRCLE : angka(s, "rad"), UTAMA);
+    if(!kosong(s, "bw")) lv_obj_set_style_border_width(o, angka(s, "bw"), UTAMA);
+    if((v = teks(s, "bc"))[0]) lv_obj_set_style_border_color(o, warna(v), UTAMA);
+    if((v = teks(s, "tc"))[0]) lv_obj_set_style_text_color(o, warna(v), UTAMA);
+    const lv_font_t * f = font(angka(s, "font"));
+    if(f) lv_obj_set_style_text_font(o, f, UTAMA);
+    if((v = teks(s, "al"))[0])
+        lv_obj_set_style_text_align(o, v[0] == 'l' ? LV_TEXT_ALIGN_LEFT : v[0] == 'r' ? LV_TEXT_ALIGN_RIGHT : LV_TEXT_ALIGN_CENTER, UTAMA);
+    if((v = teks(s, "ic"))[0]) {
+        lv_color_t c = warna(v);
+        const lv_style_selector_t ind = LV_PART_INDICATOR | LV_STATE_DEFAULT, cek = LV_PART_INDICATOR | LV_STATE_CHECKED,
+                                  knob = LV_PART_KNOB | LV_STATE_DEFAULT;
+        if(JENIS("slider") || JENIS("bar")) lv_obj_set_style_bg_color(o, c, ind);
+        if(JENIS("slider") || JENIS("arc")) lv_obj_set_style_bg_color(o, c, knob);
+        if(JENIS("arc") || JENIS("spin")) lv_obj_set_style_arc_color(o, c, ind);
+        if(JENIS("sw") || JENIS("cb")) lv_obj_set_style_bg_color(o, c, cek);
+        if(JENIS("cb")) lv_obj_set_style_border_color(o, c, ind);
+    }
+}
+
+static void widget(const cJSON * w, lv_obj_t * induk, int dalam)
+{
+    if(galat) return;
+    if(dalam > MAKS_DALAM) { galat = "panel bersarang terlalu dalam"; return; }
+    const char * t = teks(w, "type");
+    const cJSON * p = ambil(w, "p"), * s = ambil(w, "s");
+    lv_obj_t * o = buat(t, induk, w, p, teks(s, "ic"));
+    if(!o) { galat = "jenis widget tidak dikenal"; return; }
+
+    gaya(o, t, s);
+    if(benar(p, "hidden")) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+    pasang_event(o, ambil(w, "e"));
+
+    /* Keyboard bisa mendahului textarea-nya, jadi dihubungkan setelah layar selesai. */
+    if(JENIS("ta")) {
+        ta_t * b = realloc(ta, (n_ta + 1) * sizeof(*ta));
+        if(!b) { galat = "memori habis"; return; }
+        ta = b; ta[n_ta].id = teks(w, "id"); ta[n_ta++].o = o;
+    }
+    if(JENIS("kb") && !kosong(p, "ta")) {
+        kb_t * b = realloc(kb, (n_kb + 1) * sizeof(*kb));
+        if(!b) { galat = "memori habis"; return; }
+        kb = b; kb[n_kb].kb = o; kb[n_kb++].ta = teks(p, "ta");
+    }
+    const cJSON * k;
+    cJSON_ArrayForEach(k, ambil(w, "kids")) widget(k, o, dalam + 1);
+}
+
+/* ---------- API ---------- */
+int mesin_jumlah_layar(void) { return jumlah; }
+lv_obj_t * mesin_layar(int i) { return i >= 0 && i < jumlah ? layar[i] : NULL; }
+
+const char * mesin_muat(const char * json)
+{
+    if(!piksel[0])
+        for(int i = 0; i < SISI * SISI; i++)
+            piksel[i] = ((i % SISI / 8 + i / SISI / 8) & 1) ? 0xFF1E3A5F : 0xFF2196F3;
+
+    cJSON * akar = cJSON_Parse(json);
+    if(!akar) return "JSON tidak terbaca";
+    galat = NULL;
+    daftar_layar = ambil(akar, "screens");
+    int n = cJSON_GetArraySize(daftar_layar), i = 0;
+    if(!cJSON_IsArray(daftar_layar) || n < 1 || n > MAKS_LAYAR) { cJSON_Delete(akar); return "jumlah layar harus 1..32"; }
+
+    memset(baru, 0, sizeof(baru));
+    const cJSON * s, * w;
+    cJSON_ArrayForEach(s, daftar_layar) {
+        lv_obj_t * l = baru[i++] = lv_obj_create(NULL);
+        lv_obj_clear_flag(l, LV_OBJ_FLAG_SCROLLABLE);
+        if(!kosong(s, "bg")) {
+            lv_obj_set_style_bg_color(l, warna(teks(s, "bg")), UTAMA);
+            lv_obj_set_style_bg_opa(l, 255, UTAMA);
+        }
+        cJSON_ArrayForEach(w, ambil(s, "kids")) widget(w, l, 0);
+    }
+    for(int k = 0; k < n_kb; k++)
+        for(int j = 0; j < n_ta; j++)
+            if(strcmp(kb[k].ta, ta[j].id) == 0) { lv_keyboard_set_textarea(kb[k].kb, ta[j].o); break; }
+    free(ta); ta = NULL; n_ta = 0;
+    free(kb); kb = NULL; n_kb = 0;
+    daftar_layar = NULL;
+    cJSON_Delete(akar);
+
+    if(galat) {
+        for(i = 0; i < n; i++) if(baru[i]) lv_obj_del(baru[i]);
+        return galat;
+    }
+    lv_obj_t * lama[MAKS_LAYAR];
+    int n_lama = jumlah;
+    memcpy(lama, layar, sizeof(lama));
+    memcpy(layar, baru, sizeof(layar));
+    jumlah = n;
+    lv_scr_load(layar[0]);
+    /* Bila animasi pindah layar terpotong, LVGL tetap menyimpan layar asalnya
+     * dan akan menggambarnya; di bawah ini layar itu dihapus. */
+    lv_disp_get_default()->prev_scr = NULL;
+    for(i = 0; i < n_lama; i++) lv_obj_del(lama[i]);
+    return NULL;
+}

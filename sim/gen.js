@@ -15,8 +15,8 @@ const fs = require('fs');
 const path = require('path');
 
 const [mode, verArg, out] = process.argv.slice(2);
-if (!['contoh', 'semua', 'acak', 'json'].includes(mode) || !out || (mode !== 'json' && !['8', '9'].includes(verArg))) {
-  console.error('pemakaian: node sim/gen.js <contoh|semua|acak> <8|9> <folder>  |  node sim/gen.js json - <folder> < proyek.json');
+if (!['contoh', 'semua', 'acak', 'logika', 'json'].includes(mode) || !out || (mode !== 'json' && !['8', '9'].includes(verArg))) {
+  console.error('pemakaian: node sim/gen.js <contoh|semua|acak|logika> <8|9> <folder>  |  node sim/gen.js json - <folder> < proyek.json');
   process.exit(2);
 }
 
@@ -138,6 +138,13 @@ function bersihkan(p) {
     return { id: teks(x.id, 64, apa), dari: teks(x.dari, 64, apa), ev: x.ev, ke: teks(x.ke, 64, apa), aksi: x.aksi, op: x.op || '', amb: real(x.amb, apa), val: real(x.val, apa),
       fmt: teks(x.fmt, 200, apa), des: bulat(x.des ?? 0, 0, 3, `${apa} desimal`), sk: !!x.sk };
   });
+  let sisa = 200000;
+  hasil.logika = daftar(p.logika, 32, 'logika').map((x, i) => {
+    if (!x || !/^[a-z0-9_-]{1,40}\.lua$/i.test(x.nama)) tolak(`logika ${i + 1}: nama berkas tidak sah`);
+    const isi = teks(x.isi, 65536, x.nama);
+    if ((sisa -= isi.length) < 0) tolak('logika terlalu panjang');
+    return { nama: x.nama, isi };
+  });
   return hasil;
 }
 
@@ -226,6 +233,14 @@ try {
         if (k === 'kb') w.p.ta = t.kids.find(x => x.type === 'ta').id;
       }
     }
+    if (mode === 'logika') {
+      const proj = D.ambil(), w = D.mk('label');
+      w.name = 'CatatanUji'; proj.screens[0].kids.push(w);
+      proj.screens.push({ id: D.uid(), name: 'UTAMA', bg: '', kids: [] }, { id: D.uid(), name: 'utama', bg: '', kids: [] });
+      proj.io = [{ id: 'iouji', name: 'uji_io', t: 'ser', min: 0, max: 9 }];
+      proj.logika = [{ nama: 'a.lua', isi: `-- "kutip" \\ ??= é\nfunction ganda(n)\n\treturn n * 2\nend\nsaat('uji_io', 'ubah', function(v) tulis('CatatanUji', 'é "' .. ganda(v) .. '" ??= \\\\'); catat(teks('CatatanUji')) end)` },
+        { nama: 'b.lua', isi: `nanti(100, function() atur('uji_io', 4) end)\nnanti(300, function() buka('utama') end)\n` }];
+    }
     if (mode === 'acak') acak(Number(process.env.BENIH) || 1);
     D.ambil().ver = ver;
   }
@@ -237,7 +252,11 @@ try {
 const hasil = D.gen();
 const proj = D.ambil();
 fs.mkdirSync(out, { recursive: true });
-for (const f of ['ui.c', 'ui.h']) fs.writeFileSync(path.join(out, f), hasil[f]);
+for (const f of fs.existsSync(out) ? fs.readdirSync(out) : []) if (/^ui_layar_.*\.c$|^ui_(tabel|logika)\.c$/.test(f)) fs.unlinkSync(path.join(out, f)); // sisa desain sebelumnya
+const kode = Object.keys(hasil).filter(f => /\.[ch]$/.test(f));
+for (const f of kode) fs.writeFileSync(path.join(out, f), hasil[f]);
+/* Satu berkas yang menyertakan semuanya, untuk pemakai yang mengompilasi sekali saja. */
+fs.writeFileSync(path.join(out, 'ui_semua.c'), kode.filter(f => f.endsWith('.c')).map(f => `#include "${f}"\n`).join(''));
 fs.writeFileSync(path.join(out, 'proyek.json'), JSON.stringify(proj)); // sudah divalidasi pada mode json
 fs.writeFileSync(path.join(out, 'layar.json'), JSON.stringify({ ver, w: proj.w, h: proj.h }));
 console.log(`ui.c/ui.h (${mode}, LVGL v${ver}, ${proj.w}x${proj.h}) -> ${out}`);

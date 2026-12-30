@@ -55,7 +55,9 @@ ASET_DIR = AKAR / "aset"
 ASET = {"logo.svg": "image/svg+xml", "Montserrat-Medium.ttf": "font/ttf", "gambar.js": "text/javascript; charset=utf-8",
         "papan.json": "application/json", "ui_hubungan.c": "text/plain; charset=utf-8", "ui_hubungan.h": "text/plain; charset=utf-8",
         "ui_efek.c": "text/plain; charset=utf-8", "ui_efek.h": "text/plain; charset=utf-8",
-        "ui_io.cpp": "text/plain; charset=utf-8"}
+        "ui_io.cpp": "text/plain; charset=utf-8", "editor.js": "text/javascript; charset=utf-8", "editor.css": "text/css; charset=utf-8"}
+# Untuk ekspor desain yang memakai logika Lua.
+ASET_LUA = {"ui_lua.c": AKAR / "mesin" / "build" / "ui_lua.c", "logika.h": AKAR / "mesin" / "logika.h"}
 BERKAS_SIM = {
     "index.html": "text/html; charset=utf-8",
     "index.js": "text/javascript; charset=utf-8",
@@ -167,7 +169,9 @@ def bangun(proyek: bytes) -> Tuple[int, Dict[str, object]]:
         if galat:
             return 400, {"galat": galat}
 
-        ui_c = (t / "ui.c").read_bytes()
+        if json.loads((t / "proyek.json").read_text(encoding="utf-8")).get("logika"):
+            return 400, {"galat": "desain dengan logika Lua butuh simulator siap pakai; jalankan %s" % ("python web/siapkan.py" if WINDOWS else "web/siapkan.sh")}
+        ui_c = b"\0".join(p.read_bytes() for p in sorted(t.glob("ui*.c")))
         ui_h = (t / "ui.h").read_bytes()
         layar = json.loads((t / "layar.json").read_text())
         v = layar["ver"]
@@ -190,7 +194,7 @@ def bangun(proyek: bytes) -> Tuple[int, Dict[str, object]]:
             "-DLEBAR=%d" % layar["w"], "-DTINGGI=%d" % layar["h"],
             "-sUSE_SDL=2", "-sALLOW_MEMORY_GROWTH=1", "-sENVIRONMENT=web",
             "--shell-file", str(SIM / "web_shell.html"),
-            str(SIM / "web_main.c"), str(t / "ui.c"), str(t / "gambar.c"), str(ASET_DIR / "ui_hubungan.c"), str(ASET_DIR / "ui_efek.c"), str(pustaka(v)),
+            str(SIM / "web_main.c"), str(t / "ui_semua.c"), str(t / "gambar.c"), str(ASET_DIR / "ui_hubungan.c"), str(ASET_DIR / "ui_efek.c"), str(pustaka(v)),
             "-o", str(t / "index.html"),
         ]
         mulai = time.time()
@@ -248,7 +252,7 @@ def jalankan_catat(perintah: List[str]) -> bool:
 def firmware_usang(dir_fw: Path, hasil: Path) -> bool:
     if not hasil.exists():
         return True
-    sumber = [MESIN / "mesin.c", MESIN / "mesin.h", MESIN / "cJSON.c", dir_fw / "platformio.ini", dir_fw / "partisi-mesin.csv"]
+    sumber = [MESIN / "mesin.c", MESIN / "mesin.h", MESIN / "cJSON.c", MESIN / "logika.c", dir_fw / "platformio.ini", dir_fw / "partisi-mesin.csv"]
     sumber += list((dir_fw / "include").glob("*.h")) + list((dir_fw / "src").glob("*.*"))
     return max(p.stat().st_mtime for p in sumber) > hasil.stat().st_mtime
 
@@ -368,6 +372,12 @@ class Penangan(BaseHTTPRequestHandler):
         bagian = jalur.strip("/").split("/")
         if len(bagian) == 2 and bagian[0] == "aset" and bagian[1] in ASET:
             return self.kirim(200, (AKAR / "aset" / bagian[1]).read_bytes(), ASET[bagian[1]])
+        if len(bagian) == 2 and bagian[0] == "aset" and bagian[1] in ASET_LUA and ASET_LUA[bagian[1]].is_file():
+            return self.kirim(200, ASET_LUA[bagian[1]].read_bytes(), "text/plain; charset=utf-8")
+        if len(bagian) == 3 and bagian[:2] == ["mesin", "periksa"] and bagian[2] in ("periksa.js", "periksa.wasm"):
+            p = MESIN / "build" / "periksa" / bagian[2]
+            if p.is_file():
+                return self.kirim(200, p.read_bytes(), BERKAS_SIM[bagian[2].replace("periksa", "index")])
         if len(bagian) == 3 and bagian[0] == "mesin" and bagian[1] in ("8", "9") and bagian[2] in BERKAS_SIM:
             p = MESIN / "build" / ("web-v" + bagian[1]) / bagian[2]
             if p.is_file():

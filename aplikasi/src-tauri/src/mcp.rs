@@ -272,7 +272,7 @@ fn jalankan(alat: &str, arg: &Value) -> Result<Value, String> {
             let d = PathBuf::from(wajib("folder")?);
             let semua: Vec<(String, String)> = serde_json::from_value(hubungi(alat, &json!({}))?).map_err(|e| e.to_string())?;
             for (n, _) in &semua {
-                if !berkas::BERKAS_KODE.contains(&n.as_str()) {
+                if !berkas::kode_sah(n) {
                     return Err(format!("nama berkas tidak dikenal: {n}"));
                 }
                 boleh_tulis(&d.join(n), timpa)?;

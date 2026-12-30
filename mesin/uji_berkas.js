@@ -5,7 +5,8 @@ const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8').r
 const js = html.split('<script>').pop().split('</script>')[0].trim().replace(/^\{/, '').replace(/\}\s*$/, '');
 const awal = js.split('/* ---------- pointer interaction')[0].replace('const $=i=>document.getElementById(i);', 'const $=()=>({value:"10"});');
 const i = js.indexOf('function rapikan(d){'), rapikan = js.slice(i, js.indexOf('\n}\n', i) + 3);
-const D = new Function('document', 'Gambar', awal + rapikan + ';return{TEMA,gayaTema,T,mk,gen,sample,rapikan,ambil:()=>proj,pasang:p=>{proj=p}}')({}, require('../aset/gambar.js'));
+const editor = fs.readFileSync(path.join(__dirname, '..', 'aset', 'editor.js'), 'utf8');
+const D = new Function('document', 'Gambar', editor + awal + rapikan + ';return{TEMA,gayaTema,T,mk,gen,sample,rapikan,ambil:()=>proj,pasang:p=>{proj=p}}')({}, require('../aset/gambar.js'));
 
 D.sample();
 const p = structuredClone(D.ambil());
@@ -14,11 +15,21 @@ const PNG = 'data:image/png;base64,iVBORw0KGgo=';
 p.img = { img_a: { w: 4, h: 4, data: PNG } };
 Object.assign(p.screens[0], { bg2: '#112233', arah: 'hor', gbr: 'img_a', gbrm: 'regang' });
 p.screens[1].kids.find(w => w.type === 'img').p.src = 'img_a';
-D.pasang(p); const asli = D.gen()['ui.c'];
-D.pasang(D.rapikan(structuredClone(p))); assert.strictEqual(D.gen()['ui.c'], asli);
+const kode = () => Object.entries(D.gen()).filter(([n]) => /\.[ch]$/.test(n)).map(x => x.join('\n')).join('\n');
+D.pasang(p); const asli = kode();
+D.pasang(D.rapikan(structuredClone(p))); assert.strictEqual(kode(), asli);
 assert.deepStrictEqual(D.rapikan({ proj: p }), D.rapikan(p));
 
 assert(asli.includes('img_a_480x320') && asli.includes('LV_GRAD_DIR_HOR'));
+
+/* Logika: nama dan ukuran berkas dibatasi, kembar dibuang, isinya utuh. */
+{
+  const l = D.rapikan({ ...structuredClone(p), logika: [{ nama: 'a.lua', isi: 'x = 1\r\ny = "\\"' }, { nama: 'A.lua', isi: '' }, { nama: '../b.lua', isi: '' }, { nama: 'c.txt', isi: '' }, null, { nama: 'd.lua', isi: 5 }, { nama: 'e.lua', isi: 'x'.repeat(65537) },
+    ...Array.from({ length: 40 }, (_, i) => ({ nama: `n${i}.lua`, isi: '-'.repeat(20000) }))] }).logika;
+  assert.deepStrictEqual(l[0], { nama: 'a.lua', isi: 'x = 1\ny = "\\"' });
+  assert.deepStrictEqual(l.slice(1).map(x => x.nama), Array.from({ length: 9 }, (_, i) => `n${i}.lua`));
+  assert.deepStrictEqual(D.rapikan({ ...structuredClone(p), logika: 'x' }).logika, []);
+}
 
 /* Dithering: rata-rata tiap baris harus tetap dekat warna aslinya, dan warna tepat tidak berubah. */
 {

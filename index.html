@@ -48,6 +48,8 @@ button{cursor:pointer}
 .btn{display:inline-flex;align-items:center;gap:6px;justify-content:center}
 .btn:hover{background:var(--pan2)}
 .btn.pri{background:var(--pri);color:var(--pri-ink);border-color:var(--pri);font-weight:600}
+.btn[aria-pressed=true]{background:var(--on);border-color:var(--on);color:var(--on-ink)}
+#kd em{font:600 12px var(--sans);padding:1px 6px;border-radius:9px;background:var(--tembaga);color:var(--pri-ink)}#kd em.g{background:var(--err);color:var(--bg)}
 .btn.dan{color:var(--err)}
 .btn:disabled{opacity:.4;cursor:default}
 .btn svg{width:18px;height:18px}
@@ -158,11 +160,6 @@ details.kel{border-top:1px solid var(--line)}details.kel:first-of-type{border-to
 textarea.in{min-height:80px;resize:vertical}
 .al{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px}
 .al .btn{padding:0;min-height:40px}
-#code{display:flex;flex-direction:column;flex:1;min-height:0;padding:10px 12px 12px;gap:8px}
-#code[hidden]{display:none}
-.ftabs{display:flex;gap:4px;flex-wrap:wrap}
-.ftabs button{border:1px solid var(--line);background:none;border-radius:6px;padding:6px 10px;min-height:36px;font-family:var(--mono);font-size:13px}
-.ftabs button[aria-pressed=true]{background:var(--pan2);border-color:var(--acc);color:var(--acc)}
 pre{margin:0;flex:1;overflow:auto;background:#07110e;border:1px solid var(--line);border-radius:8px;padding:12px;font:13px/1.55 var(--mono);color:#d6dcff;tab-size:4;min-height:240px}
 .k{color:#ff9e7a}.s{color:#f7e463}.c{color:#6f7cb0;font-style:italic}.n{color:#8fd8ff}.m{color:#c6a0ff}.f2{color:#4fc1c6}.cn{color:#ffcf70}
 .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
@@ -190,6 +187,7 @@ dialog.run[open]{display:flex}
  pre{max-height:70vh}
 }
 </style>
+<link rel="stylesheet" href="aset/editor.css">
 </head>
 <body>
 <header class="top">
@@ -221,8 +219,9 @@ dialog.run[open]{display:flex}
     <button class="btn" id="simpan" title="Simpan proyek ke berkas (Ctrl+S, Ctrl+Shift+S untuk nama baru)">Simpan</button>
   </div>
   <div class="grp">
+    <button class="btn" id="kd" aria-pressed="false" title="Logika Lua dan kode C (Ctrl+E)">Logika</button>
     <button class="btn pri" id="jalan" title="Jalankan desain dengan LVGL asli di sini">Jalankan</button>
-    <button class="btn" id="unggah" title="Tulis desain ke board ESP32 lewat USB">Upload ke board</button>
+    <button class="btn" id="unggah" title="Tulis desain ke board ESP32 lewat USB">Upload</button>
   </div>
 </header>
 
@@ -250,20 +249,11 @@ dialog.run[open]{display:flex}
     <div class="seg">
       <button id="tP" aria-pressed="true">Properti</button>
       <button id="tH" aria-pressed="false">Hardware</button>
-      <button id="tC" aria-pressed="false">Kode C</button>
     </div>
     <div id="props"></div>
     <div id="hw" hidden></div>
-    <div id="code" hidden>
-      <div class="row">
-        <div class="ftabs" id="ftabs"></div>
-        <button class="btn" id="ekspor" style="margin-left:auto">Simpan kode</button>
-        <button class="btn pri" id="copy">Salin</button>
-      </div>
-      <pre id="pre"></pre>
-      <p class="note">Tambahkan <b>ui.c</b> dan <b>ui.h</b> (dan <b>ui_gambar.c</b> bila desain memakai gambar atau gradasi) ke proyek, lalu panggil <b>ui_init()</b> setelah driver display LVGL siap. Bila memakai hubungan atau hardware, sertakan juga <b>ui_hubungan.c/.h</b> dan <b>ui_io.cpp</b>, dan panggil <b>ui_io_baca()</b> terus dari loop(). Bila memakai animasi, sertakan <b>ui_efek.c/.h</b>.</p>
-    </div>
   </aside>
+  <section class="kode" id="kode" hidden></section>
 </main>
 <footer class="kaki"><img src="aset/logo.svg" width="20" height="20" alt=""><span>© 2026 Bastronika · LVGL Designer — perancang antarmuka LVGL untuk ESP32 ·</span><a href="https://github.com/bastronika" target="_blank" rel="noopener">github.com/bastronika</a></footer>
 
@@ -320,6 +310,7 @@ dialog.run[open]{display:flex}
 <div id="toast"></div>
 
 <script src="aset/gambar.js"></script>
+<script src="aset/editor.js"></script>
 <script>
 {
 const $=i=>document.getElementById(i);
@@ -504,7 +495,7 @@ const DEF={obj:{bg:'#ffffff',bw:2,bc:'#e0e0e0',rad:8},btn:{bg:'#2196f3',rad:8,tc
   kb:{bg:'#eceff3'},slider:{bg:'#bbdefb',rad:999},bar:{bg:'#bbdefb',rad:999},sw:{bg:'#d6d9de',rad:999}};
 
 /* ---------- state ---------- */
-let proj,cur,sel=null,zoom=1,undoS=[],redoS=[],clip=null,drag=null,codeFile='ui.c',codeOut={};
+let proj,cur,sel=null,zoom=1,undoS=[],redoS=[],clip=null,drag=null;
 const uid=()=>Math.random().toString(36).slice(2,9);
 const scr=()=>proj.screens.find(s=>s.id===cur)||proj.screens[0];
 function walk(list,fn,par){for(const w of list){fn(w,par,list);if(w.kids)walk(w.kids,fn,w)}}
@@ -851,11 +842,11 @@ function gen(){
   const M='LV_PART_MAIN | LV_STATE_DEFAULT',hx=c=>`lv_color_hex(0x${String(c).replace('#','').toUpperCase()})`,cs=s=>JSON.stringify(String(s??''));
   /* LVGL membagi dengan (maks-min) dan, pada grafik batang, dengan (jumlah titik-1): keduanya tidak boleh nol. */
   const mx=p=>+p.max===+p.min?+p.max+1:+p.max;
-  const glob=[],cbs=[],fonts=new Set(),imgs=new Set(),funcs=[];
+  const glob=[],cbs=[],fonts=new Set(),imgs=new Set(),funcs=[],perLayar=new Map();
   const CR={obj:'lv_obj_create',btn:A.btn,label:'lv_label_create',slider:'lv_slider_create',sw:'lv_switch_create',cb:'lv_checkbox_create',bar:'lv_bar_create',arc:'lv_arc_create',spin:'lv_spinner_create',led:'lv_led_create',ta:'lv_textarea_create',dd:'lv_dropdown_create',roller:'lv_roller_create',img:A.img,chart:'lv_chart_create',kb:'lv_keyboard_create'};
   const sname=id=>{const s=proj.screens.find(x=>x.id===id);return s?'ui_'+cname(s.name):null};
   for(const s of proj.screens){
-    const sn='ui_'+cname(s.name),L=[],post=[];glob.push(['lv_obj_t *',sn]);
+    const sn='ui_'+cname(s.name),L=[],post=[],cb0=cbs.length;glob.push(['lv_obj_t *',sn]);
     L.push(`    ${sn} = lv_obj_create(NULL);`,`    ${A.clr}(${sn}, LV_OBJ_FLAG_SCROLLABLE);`);
     if(s.bg||s.bg2)L.push(`    lv_obj_set_style_bg_color(${sn}, ${hx(s.bg||'#ffffff')}, ${M});`,`    lv_obj_set_style_bg_opa(${sn}, 255, ${M});`);
     const gr=Gambar.gradasi(proj,s);
@@ -942,7 +933,9 @@ function gen(){
     };
     s.kids.forEach(w=>emit(w,sn));
     if(post.length)L.push('',...post);
-    funcs.push(`void ${sn}_screen_init(void)\n{\n${L.join('\n')}\n}`);
+    /* Nama berkas huruf kecil semua: di Windows dan Mac besar kecilnya tidak dibedakan. */
+    let nf='ui_layar_'+cname(s.name).toLowerCase(),k=2;const d0=nf;while(perLayar.has(nf+'.c'))nf=d0+'_'+k++;
+    perLayar.set(nf+'.c',{n:s.name,cb:cbs.slice(cb0),f:`void ${sn}_screen_init(void)\n{\n${L.join('\n')}\n}`});
   }
   /* hubungan */
   const ios=IOL(),nx=v=>String(Math.max(-1e6,Math.min(1e6,+v||0))),hubs=[];
@@ -967,46 +960,69 @@ function gen(){
       if(l.length)efek.push(`    { .o = &ui_${cname(w.name)}, ${l.join(', ')}, .tunda = ${Math.trunc(+g.and)||0}, .tempo = ${ada(g.gt)?Math.trunc(+g.gt):1600} },`);
     });
   }
-  const tabelEfek=efek.length?`
-/* ---------- animasi dan gimmick: lihat ui_efek.h ---------- */
+  const tabelEfek=efek.length?`/* ---------- animasi dan gimmick: lihat ui_efek.h ---------- */
 static const ui_efek_t EFEK[] = {
 ${efek.join('\n')}
 };
 `:'';
-  const adaHub=ios.length||hubs.length;
-  const tabel=adaHub?`
-/* ---------- hubungan & hardware: lihat ui_hubungan.h ---------- */
+  const lua=(proj.logika||[]).filter(l=>l.isi.trim()),adaHub=ios.length||hubs.length||lua.length;
+  const tabel=adaHub?`/* ---------- hubungan & hardware: lihat ui_hubungan.h ---------- */
 static const ui_io_t IO[] = {
 ${ios.map(x=>`    { .nama = ${cs(x.name)}, .jenis = ${IOT[x.t].k}, .pin = ${IOT[x.t].pin?+x.pin:-1}, .balik = ${!!x.balik}, .tarik = ${+x.tarik||0}, .min = ${nx(x.min)}, .max = ${nx(x.max)}, .awal = ${nx(x.awal)}, .frek = ${+x.frek||0} },`).join('\n')||'    { 0 }'}
 };
 static ui_hub_t HUBUNGAN[] = {
 ${hubs.join('\n')||'    { 0 }'}
 };
+
 `:'';
+  const kepala=(f,t)=>`/**\n * ${f} — dibuat oleh Bastronika LVGL Designer untuk LVGL v${proj.ver}\n * ${t}\n */\n`,hasil={};
   const first='ui_'+cname(proj.screens[0].name),ver=v9?'9':'8';
   const fchk=[...fonts].sort((a,b)=>a-b).map(f=>`#if LV_FONT_MONTSERRAT_${f} == 0\n#error "Aktifkan LV_FONT_MONTSERRAT_${f} di lv_conf.h"\n#endif`).join('\n');
-  const c=`/**
- * ui.c — dibuat oleh Bastronika LVGL Designer untuk LVGL v${ver}
- * Layar: ${proj.w}x${proj.h}, ${proj.screens.length} layar
- */
-#include "ui.h"
+  hasil['ui.c']=`${kepala('ui.c',`Objek dan ui_init(). Layar: ${proj.w}x${proj.h}, ${proj.screens.length} layar`)}#include "ui.h"
 ${fchk?'\n'+fchk+'\n':''}
 /* ---------- objek ---------- */
 ${glob.map(([t,n])=>`${t} ${n};`).join('\n')}
 
-/* ---------- event callback ---------- */
-${cbs.join('\n\n')||'/* (tidak ada) */'}
-
-/* ---------- layar ---------- */
-${funcs.join('\n\n')}
-${tabel}${tabelEfek}
 void ui_init(void)
 {
 ${proj.screens.map(s=>`    ui_${cname(s.name)}_screen_init();`).join('\n')}
     ${A.load}(${first});
+${adaHub||efek.length?'    ui_tabel_mulai();\n':''}${lua.length?'    ui_logika_mulai();\n':''}}
+`;
+  for(const[f,x]of perLayar)hasil[f]=`${kepala(f,'Layar '+x.n)}#include "ui.h"
+
+${x.cb.length?`/* ---------- event callback ---------- */\n${x.cb.join('\n\n')}\n\n`:''}/* ---------- isi layar ---------- */
+${x.f}
+`;
+  if(tabel||tabelEfek)hasil['ui_tabel.c']=`${kepala('ui_tabel.c','Hubungan antar-UI, hardware, dan animasi')}#include "ui.h"
+
+${tabel}${tabelEfek}
+void ui_tabel_mulai(void)
+{
 ${adaHub?`    ui_hub_mulai(IO, ${ios.length}, HUBUNGAN, ${hubs.length});\n`:''}${efek.length?`    ui_efek_mulai(EFEK, ${efek.length});\n`:''}}
 `;
-  const h=`/**
+  if(lua.length){
+    /* Urutan sama dengan baca_logika() di mesin.c: yang belakangan menang bila namanya kembar. */
+    const nm=proj.screens.map(s=>[s.name,'ui_'+cname(s.name),-1]),wd=[];
+    for(const s of proj.screens)walk(s.kids,w=>wd.push([w.name,'ui_'+cname(w.name),-1]));
+    nm.push(...wd.reverse(),...ios.map((x,i)=>[x.name,'NULL',i]));
+    /* \x menelan semua digit heksa sesudahnya, jadi huruf non-ASCII dibiarkan UTF-8. */
+    const sc=t=>'"'+t.replace(/[\\"]/g,'\\$&').replace(/\t/g,'\\t').replace(/[\0-\x1f\x7f]/g,c=>'\\'+c.charCodeAt(0).toString(8).padStart(3,'0')).replace(/\?\?/g,'?\\?')+'"';
+    hasil['ui_logika.c']=`${kepala('ui_logika.c','Logika Lua dari editor; dijalankan oleh ui_lua.c')}#include "ui.h"
+#include "logika.h"
+
+/* Tulis sendiri logika_lapor() (lihat logika.h) untuk menampilkan catat() dan galat ke serial. */
+${lua.map((l,i)=>`/* ---------- ${l.nama} ---------- */\nstatic const char BERKAS_${i}[] =\n${l.isi.split('\n').map((b,k,a)=>'    '+(k<a.length-1?sc(b).slice(0,-1)+'\\n"':sc(b))).join('\n')};`).join('\n\n')}
+
+void ui_logika_mulai(void)
+{
+    logika_lepas();
+${nm.map(([n,o,i])=>`    logika_nama(${cs(n)}, ${o}, ${i});`).join('\n')}
+${lua.map((l,i)=>`    logika_berkas(${cs(l.nama)}, BERKAS_${i});`).join('\n')}
+    logika_mulai();
+}
+`}
+  hasil['ui.h']=`/**
  * ui.h — dibuat oleh Bastronika LVGL Designer untuk LVGL v${ver}
  *
  * Pemakaian:
@@ -1025,7 +1041,7 @@ extern "C" {
 #include "lvgl.h"
 ${adaHub?'#include "ui_hubungan.h" /* panggil ui_io_baca() terus dari loop() */\n':''}${efek.length?'#include "ui_efek.h"\n':''}${imgs.size?'\n/* Gambar: lihat ui_gambar.c; selain itu buat dengan LVGL Image Converter */\n'+[...imgs].map(i=>`${A.decl}(${i});`).join('\n')+'\n':''}
 void ui_init(void);
-${proj.screens.map(s=>`void ui_${cname(s.name)}_screen_init(void);`).join('\n')}
+${adaHub||efek.length?'void ui_tabel_mulai(void);\n':''}${lua.length?'void ui_logika_mulai(void);\n':''}${proj.screens.map(s=>`void ui_${cname(s.name)}_screen_init(void);`).join('\n')}
 
 ${glob.map(([t,n])=>`extern ${t} ${n};`).join('\n')}
 
@@ -1035,7 +1051,8 @@ ${glob.map(([t,n])=>`extern ${t} ${n};`).join('\n')}
 
 #endif /* UI_H */
 `;
-  return{'ui.c':c,'ui.h':h,'proyek.json':JSON.stringify(proj,(k,v)=>k==='data'&&String(v).startsWith('data:')?'('+Math.round(v.length/1365)+' KB, tidak ditampilkan)':v,2)};
+  hasil['proyek.json']=JSON.stringify(proj,(k,v)=>k==='data'&&String(v).startsWith('data:')?'('+Math.round(v.length/1365)+' KB, tidak ditampilkan)':v,2);
+  return hasil;
 }
 function hl(src){
   const re=/(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|("(?:\\.|[^"\\\n])*")|(^[ \t]*#\w+)|\b(void|static|int|const|if|return|extern|bool|true|false|NULL|int32_t|uint32_t|char)\b|\b(lv_obj_t|lv_event_t|lv_chart_series_t)\b|\b(LV_[A-Z0-9_]+)\b|\b(0x[0-9a-fA-F]+|\d+)\b|\b(lv_\w+|ui_\w+)(?=\s*\()/gm;
@@ -1043,9 +1060,8 @@ function hl(src){
   while((m=re.exec(src))){o+=esc(src.slice(i,m.index));const g=m.slice(1).findIndex(x=>x!==undefined);o+=`<span class="${cl[g]}">${esc(m[0])}</span>`;i=re.lastIndex}
   return o+esc(src.slice(i));
 }
-let cdT;function renderCode(){clearTimeout(cdT);cdT=setTimeout(()=>{codeOut=gen();
-  $('ftabs').innerHTML=Object.keys(codeOut).map(f=>`<button data-f="${f}" aria-pressed="${f===codeFile}">${f}</button>`).join('');
-  if(!$('code').hidden)$('pre').innerHTML=codeFile.endsWith('.json')?esc(codeOut[codeFile]):hl(codeOut[codeFile]);},120)}
+let Kode=null; /* aset/editor.js, dibuat di bawah */
+function renderCode(){Kode?.segarkan()}
 
 /* ---------- top bar ---------- */
 function renderTop(){
@@ -1256,14 +1272,19 @@ $('tmpB').onclick=()=>ubahTampilan({area:''});
 $('tmpP').onchange=e=>ubahTampilan({titik:e.target.checked});
 pakaiTampilan();
 function tabKanan(t){
-  for(const[b,p]of[['tP','props'],['tH','hw'],['tC','code']]){$(b).setAttribute('aria-pressed',b===t);$(p).hidden=b!==t}
-  if(t==='tP')renderProps();if(t==='tH')renderHw();if(t==='tC')renderCode();
+  for(const[b,p]of[['tP','props'],['tH','hw']]){$(b).setAttribute('aria-pressed',b===t);$(p).hidden=b!==t}
+  if(t==='tP')renderProps();if(t==='tH')renderHw();
 }
-for(const t of['tP','tH','tC'])$(t).onclick=()=>tabKanan(t);
-$('ftabs').addEventListener('click',e=>{const b=e.target.closest('[data-f]');if(b){codeFile=b.dataset.f;renderCode()}});
-$('copy').onclick=async()=>{const t=codeOut[codeFile]||'';
+for(const t of['tP','tH'])$(t).onclick=()=>tabKanan(t);
+Kode=BuatEditor({
+  wadah:$('kode'),proj:()=>proj,gen,hl,esc,walk,toast,commit,simpan:save,simpanKini,
+  jenis:t=>T[t].n,jenisIo:t=>IOT[t].n,ubah:renderAll,salin:(t,n)=>salin(t,n),ekspor:()=>eksporKode(),
+  tanda:(n,g)=>{$('kd').innerHTML='Logika'+(n?` <em class="${g?'g':''}" title="${n} masalah di logika">${n}</em>`:'')}});
+function tampilKode(y){Kode.tampil(y);$('kd').setAttribute('aria-pressed',y);if(!y)renderCanvas()}
+$('kd').onclick=()=>tampilKode(!Kode.terbuka);
+async function salin(t,codeFile){
   try{await navigator.clipboard.writeText(t);toast(codeFile+' disalin')}
-  catch(_){const a=document.createElement('textarea');a.value=t;document.body.append(a);a.select();try{document.execCommand('copy');toast(codeFile+' disalin')}catch(__){toast('Pilih teks lalu salin manual')}a.remove()}};
+  catch(_){const a=document.createElement('textarea');a.value=t;document.body.append(a);a.select();try{document.execCommand('copy');toast(codeFile+' disalin')}catch(__){toast('Pilih teks lalu salin manual')}a.remove()}}
 
 $('ver').onchange=e=>{commit();proj.ver=e.target.value;renderAll()};
 $('res').onchange=e=>{const v=e.target.value;if(v==='c'){$('rw').hidden=$('rh').hidden=false;return}commit();[proj.w,proj.h]=v.split('x').map(Number);renderAll();fit()};
@@ -1304,7 +1325,10 @@ function rapikan(d){
   const ref=v=>/^[\w-]{1,64}$/.test(v)?v:'';
   const hub=(Array.isArray(p.hub)?p.hub:[]).filter(x=>x&&Object.hasOwn(SAAT,x.ev)&&Object.hasOwn(AKSI,x.aksi)&&ref(x.dari)).slice(0,200).map(x=>({
     id:id(x.id),dari:x.dari,ev:x.ev,ke:ref(x.ke),aksi:x.aksi,op:['>','<','='].includes(x.op)?x.op:'',amb:rl(x.amb),val:rl(x.val),fmt:String(x.fmt??'').slice(0,200),des:num(x.des,0,3,0),sk:!!x.sk,baru:false}));
-  return{ver:p.ver==='8'?'8':'9',img,io,hub,w:num(p.w,16,2048,480),h:num(p.h,16,2048,320),
+  let sisa=LOGIKA_MAKS_TOTAL;const nl=new Set(),logika=(Array.isArray(p.logika)?p.logika:[]).filter(x=>{
+    const n=String(x?.nama),k=n.toLowerCase();if(!LOGIKA_NAMA.test(n)||nl.has(k)||typeof x.isi!=='string'||x.isi.length>LOGIKA_MAKS_ISI||x.isi.length>sisa)return false;
+    nl.add(k);sisa-=x.isi.length;return true}).slice(0,LOGIKA_MAKS).map(x=>({nama:x.nama,isi:x.isi.replace(/\r\n?/g,'\n').replaceAll('\0','')}));
+  return{ver:p.ver==='8'?'8':'9',img,io,hub,logika,w:num(p.w,16,2048,480),h:num(p.h,16,2048,320),
     screens:p.screens.map((l,i)=>({id:id(l?.id),name:nama(l?.name,'Screen'+(i+1)),bg:hex(l?.bg),bg2:hex(l?.bg2),arah:l?.arah==='hor'?'hor':'ver',gbr:Object.hasOwn(img,l?.gbr)?l.gbr:'',gbrm:l?.gbrm==='regang'?'regang':'isi',gim:EF.gim.includes(l?.gim)?l.gim:'',gimn:num(l?.gimn??16,4,40,16),gimw:hex(l?.gimw),kids:(Array.isArray(l?.kids)?l.kids:[]).map(k=>wid(k,0)).filter(Boolean)}))};
 }
 function pakai(teks,nama){const p=rapikan(JSON.parse(teks));commit();proj=p;cur=p.screens[0].id;sel=null;renderAll();fit();$('berkas').textContent=nama||'';toast('Proyek dimuat')}
@@ -1324,24 +1348,25 @@ async function simpanBerkas(baru){
 $('simpan').onclick=()=>simpanBerkas(false);
 async function berkasKode(){
     const g=gen(),d=await Gambar.piksel(proj),gambar=d.length?Gambar.kodeC(d,proj.ver==='9'):null;
-    const berkas=[['ui.c',g['ui.c']],['ui.h',g['ui.h']]];
+    const berkas=Object.entries(g).filter(([n])=>/\.[ch]$/.test(n));
     if(gambar)berkas.push(['ui_gambar.c',gambar]);
-    if(g['ui.h'].includes('ui_hubungan.h'))for(const n of['ui_hubungan.c','ui_hubungan.h','ui_io.cpp']){const r=await fetch('aset/'+n);if(!r.ok)throw Error(n+' tidak ditemukan');berkas.push([n,await r.text()])}
-    if(g['ui.h'].includes('ui_efek.h'))for(const n of['ui_efek.c','ui_efek.h']){const r=await fetch('aset/'+n);if(!r.ok)throw Error(n+' tidak ditemukan');berkas.push([n,await r.text()])}
+    for(const n of[...(g['ui.h'].includes('ui_hubungan.h')?['ui_hubungan.c','ui_hubungan.h','ui_io.cpp']:[]),...(g['ui.h'].includes('ui_efek.h')?['ui_efek.c','ui_efek.h']:[]),...(g['ui_logika.c']?['ui_lua.c','logika.h']:[])]){
+      const r=await fetch('aset/'+n);if(!r.ok)throw Error(n+' tidak ditemukan');berkas.push([n,await r.text()])}
     return berkas;
 }
-$('ekspor').onclick=async()=>{
+async function eksporKode(){
   try{
     const berkas=await berkasKode();
     if(!app){berkas.forEach(b=>unduh(...b));return}
     const t=await app.invoke('ekspor_kode',{berkas});if(t)toast('Tersimpan di '+t)}
   catch(e){toast('Gagal menyimpan: '+(e.message||e))}
-};
+}
 addEventListener('keydown',e=>{
   if(!(e.ctrlKey||e.metaKey)||document.querySelector('dialog[open]'))return;
   const k=e.key.toLowerCase();
   if(k==='s'){e.preventDefault();simpanBerkas(e.shiftKey)}
   if(k==='o'){e.preventDefault();$('imp').click()}
+  if(k==='e'){e.preventDefault();tampilKode(!Kode.terbuka)}
 });
 $('imp').onclick=()=>{if(app){bukaBerkas();return}$('impE').textContent='';$('impT').value='';dlg.showModal()};
 $('impX').onclick=()=>dlg.close();
@@ -1379,7 +1404,7 @@ async function jalankan(){
     runPesan('<p class="note" style="color:var(--err)">Server simulator tidak bisa dihubungi. Simulator hanya jalan bila designer dibuka dari web/server.py, bukan sebagai berkas lokal.</p>');
   }finally{$('runUlang').disabled=false}
 }
-$('jalan').onclick=jalankan;
+$('jalan').onclick=()=>Kode.terbuka?Kode.jalankan():jalankan();
 $('runUlang').onclick=jalankan;
 $('runTab').onclick=()=>{simpanKini();if(app){app.invoke('buka_simulator',{ver:proj.ver}).catch(toast);return}if(runUrl)window.open(runUrl,'_blank','noopener')};
 $('runX').onclick=()=>$('run').close();
@@ -1436,6 +1461,8 @@ $('upX').onclick=()=>$('up').close();
 $('upR').onclick=upCari;$('upP').onchange=upCek;$('upC').onchange=upCek;
 $('upFix').onclick=()=>{const b=papan[$('upP').value];commit();proj.ver=b.ver;proj.w=b.w;proj.h=b.h;renderAll();fit();upCek()};
 async function upAplikasi(){
+  await Kode.siap().catch(()=>{});const g=Kode.masalah().find(m=>!m.awas);
+  if(g){upGagal(`Logika belum benar di ${g.nama} baris ${g.baris}: ${g.pesan}`);$('upGo').disabled=false;return false}
   const L=$('upL'),k=new app.Channel(),t0=Date.now();let tahap='Memulai';upJalan=true;$('upR').disabled=true;
   let ok=false;
   k.onmessage=m=>{if(m.log){L.textContent+=m.log+'\n';L.scrollTop=L.scrollHeight}if(m.tahap)tahap=m.tahap;upInfo(tahap+(m.persen!=null?' '+m.persen+'%':'…'))};
@@ -1461,6 +1488,7 @@ addEventListener('keydown',e=>{
   const c=e.ctrlKey||e.metaKey,k=e.key.toLowerCase();
   if(c&&k==='z'){e.preventDefault();e.shiftKey?redo():undo();return}
   if(c&&k==='y'){e.preventDefault();redo();return}
+  if(Kode.terbuka)return;
   if(c&&k==='c'&&sel){clip=structuredClone(find(sel).w);toast('Disalin');return}
   if(c&&k==='v'&&clip){e.preventDefault();pasteW(clip,sel);return}
   if(c&&k==='d'&&sel){e.preventDefault();act('dup');return}
@@ -1559,6 +1587,13 @@ const OPERASI={
       op:o.op_syarat?pilihM(o.op_syarat,'op_syarat',['>','<','=']):'',amb:angkaM(o.amb??0,'amb'),val:angkaM(o.val??0,'val'),fmt:String(o.fmt??'').slice(0,200),des:Math.round(angkaM(o.des??0,'des',[0,3])),sk:o.sk!==false,baru:false};
     if(x.aksi==='teks'&&!x.fmt.includes('{}'))x.fmt?salah('fmt untuk aksi teks harus memuat {}'):x.fmt='{}';if(x.aksi==='tambah'&&!x.val)x.val=1;
     proj.hub=[...HUBL(),x];return x}],
+  tulis_logika:['Buat berkas Lua, atau ganti seluruh isinya; urutan = letak mulai 0, bawaan paling belakang',['nama','isi','urutan'],o=>{
+    if(!LOGIKA_NAMA.test(o.nama))salah('nama harus huruf, angka, _ atau - dengan akhiran .lua');if(typeof o.isi!=='string'||o.isi.length>LOGIKA_MAKS_ISI)salah(`isi harus teks, maksimum ${LOGIKA_MAKS_ISI} huruf`);
+    const l=[...(proj.logika||[])],i=l.findIndex(x=>x.nama.toLowerCase()===o.nama.toLowerCase()),b={nama:i<0?o.nama:l[i].nama,isi:o.isi.replace(/\r\n?/g,'\n').replaceAll('\0','')};
+    const g=Kode.periksa(b.nama,b.isi);if(g)salah(`${b.nama}:${g.baris}: ${g.pesan}`);
+    if(i<0)l.push(b);else l[i]=b;if(o.urutan!=null){l.splice(l.indexOf(b),1);l.splice(angkaM(o.urutan,'urutan',[0,LOGIKA_MAKS]),0,b)}
+    if(l.length>LOGIKA_MAKS)salah('berkas logika sudah '+LOGIKA_MAKS);if(l.reduce((n,x)=>n+x.isi.length,0)>LOGIKA_MAKS_TOTAL)salah(`seluruh logika maksimum ${LOGIKA_MAKS_TOTAL} huruf`);proj.logika=l}],
+  hapus_logika:['Hapus satu berkas logika',['nama'],o=>{const l=proj.logika||[];if(!l.some(x=>x.nama===o.nama))salah(`berkas "${o.nama}" tidak ada`);proj.logika=l.filter(x=>x.nama!==o.nama)}],
   putuskan:['Hapus satu hubungan',['id'],o=>{if(!HUBL().some(x=>x.id===o.id))salah(`hubungan "${o.id}" tidak ada`);proj.hub=HUBL().filter(x=>x.id!==o.id)}],
 };
 function panduanMcp(){
@@ -1592,12 +1627,18 @@ ev: ${Object.entries(SAAT).map(([k,v])=>`${k} (${v[0]})`).join(', ')}
 aksi: ${Object.entries(AKSI).map(([k,v])=>`${k} (${v[0]})`).join(', ')}
 Syarat: op_syarat > < = dengan amb. fmt memakai {} untuk nilai, des = angka desimal, sk = sesuaikan rentang min-maks. Untuk pindah layar pakai aksi layar atau e.go.
 
+# Logika Lua (tulis_logika)
+Untuk perilaku yang tidak cukup dengan hubungan: urutan waktu, mode, pengaman. Lua 5.4 tanpa io, os, require, dan pcall. Pecah menjadi beberapa berkas pendek per urusan (misalnya pengaman.lua, fase.lua, mode.lua). Berkas dijalankan berurutan sekali saat mulai dan berbagi variabel global; membaca global yang belum diberi nilai adalah galat. Widget, layar, dan hardware disebut dengan namanya.
+${LOGIKA_PERINTAH.flatMap(g=>g[1]).map(p=>`- ${p[1].replace(/\n\s*/g,' ')}: ${p[2]}`).join('\n')}
+Satu fungsi tidak boleh berjalan lama tanpa tunggu(). Kesalahan menghentikan seluruh logika setelah saat_galat. Setelah menulis, periksa dengan uji_logika.
+
 # Operasi ubah_desain
 ${Object.entries(OPERASI).map(([k,[h,l]])=>`- ${k}: ${h}. ${l||['layar','induk','type','kids',...DI_WIDGET]}`).join('\n')}
 Contoh: [{"op":"tambah","type":"slider","name":"Volume","x":20,"y":60,"w":200,"p":{"val":30}},{"op":"tambah","type":"label","name":"VolTeks","x":20,"y":30,"p":{"text":"30%"},"s":{"font":"20"}},{"op":"hubungkan","dari":"Volume","ke":"VolTeks","aksi":"teks","fmt":"{}%"}]`;
 }
-function ubahMcp({operasi}){
+async function ubahMcp({operasi}){
   if(!Array.isArray(operasi)||!operasi.length)salah('operasi harus array berisi');
+  if(operasi.some(o=>o?.op==='tulis_logika'))await Kode.siap();
   if(drag)salah('Pengguna sedang menggeser widget. Coba lagi.');
   const lama=potret(),{w,h}=proj,baru=[];
   proj=JSON.parse(lama.j).proj;proj.img=lama.img;
@@ -1615,11 +1656,11 @@ function ubahMcp({operasi}){
   if(sel&&!find(sel))sel=null;
   renderAll();if(proj.w!==w||proj.h!==h)fit();
   toast('Claude mengubah desain · Ctrl+Z untuk batal');
-  return`${operasi.length} operasi berhasil.${baru.length?'\nBaru: '+baru.join(', '):''}`;
+  const awas=operasi.some(o=>/logika|hapus|ubah/.test(o.op))?Kode.masalah().map(m=>`${m.nama}:${m.baris}: ${m.pesan}`):[];
+  return`${operasi.length} operasi berhasil.${baru.length?'\nBaru: '+baru.join(', '):''}${awas.length?'\nPerlu diperiksa di logika:\n'+awas.slice(0,20).join('\n'):''}`;
 }
 /* Gambar satu layar di simulator tersembunyi, terpisah dari yang sedang dilihat pengguna. */
-async function potretMcp({layar}){
-  const s=cariLayar(layar),i=proj.screens.indexOf(s),ket=`${s.name}, ${proj.w}x${proj.h}, LVGL ${proj.ver}`;
+async function simTersembunyi(kerja){
   simpanKini();if(svGagal)salah('Desain terlalu besar untuk simulator.');
   const f=document.createElement('iframe');f.style.cssText=`position:fixed;left:-99999px;top:0;border:0;width:${proj.w}px;height:${proj.h}px`;f.tabIndex=-1;
   f.src='mesin/'+(proj.ver==='8'?'8':'9')+'/index.html#potret';document.body.append(f);
@@ -1628,18 +1669,36 @@ async function potretMcp({layar}){
       await new Promise(r=>setTimeout(r,40));
       const d=f.contentDocument,w=f.contentWindow;if(!w?.potret||!d)continue;
       const st=d.getElementById('st');if(st?.className==='galat')salah(st.textContent);
-      if(!st){const u=w.potret(i);return u?{ket,png:u.split(',')[1]}:salah('Layar tidak tergambar.')}
+      if(!st)return await kerja(w,d);
     }
     salah('Simulator tidak siap dalam 30 detik.');
   }finally{f.remove()}
 }
+function potretMcp({layar}){
+  const s=cariLayar(layar),i=proj.screens.indexOf(s),ket=`${s.name}, ${proj.w}x${proj.h}, LVGL ${proj.ver}`;
+  return simTersembunyi(w=>{const u=w.potret(i);return u?{ket,png:u.split(',')[1]}:salah('Layar tidak tergambar.')});
+}
+/* Jalankan logika beberapa detik dan kembalikan catatannya. */
+function ujiLogikaMcp({detik=3,masukan=[]}){
+  angkaM(detik,'detik',[1,20]);if(!(proj.logika||[]).length)salah('Belum ada berkas logika.');if(!Array.isArray(masukan)||masukan.length>50)salah('masukan harus array, maksimum 50');
+  const m=masukan.map(x=>{kenalM(x,['detik','io','nilai']);return{t:angkaM(x.detik,'detik',[0,20])*1000,i:IOL().indexOf(cariIo(x.io)),v:angkaM(x.nilai,'nilai'),n:x.io}}).sort((a,b)=>a.t-b.t);
+  return simTersembunyi(async w=>{
+    const t0=performance.now(),h=[],lalu=()=>((performance.now()-t0)/1000).toFixed(2);
+    for(const b of w.document.getElementById('log').children)h.push([b.className==='g','0.00',b.textContent]);
+    w.logikaLapor=(g,t)=>h.push([g,lalu(),t]);
+    while(performance.now()-t0<detik*1000){
+      while(m.length&&m[0].t<=performance.now()-t0){const x=m.shift();h.push([false,lalu(),`> ${x.n} = ${x.v}`]);w.masukLogika(x.i,x.v)}
+      await new Promise(r=>setTimeout(r,20))}
+    return`${h.some(x=>x[0])?'Logika BERHENTI karena galat.':`Logika berjalan ${detik} detik tanpa galat.`}\n`+(h.length?h.slice(0,400).map(([g,t,x])=>`${t}  ${g?'GALAT ':''}${x}`).join('\n'):'(tidak ada catatan; pakai catat() untuk melihat keadaan)')});
+}
 const ALAT={
   panduan:panduanMcp,
-  baca_desain:({layar})=>{const s=layar?cariLayar(layar):null,p={...proj,img:Object.fromEntries(Object.entries(proj.img||{}).map(([n,g])=>[n,{w:g.w,h:g.h}]))};if(s)p.screens=[s];return{terbuka:scr().name,terpilih:sel?find(sel).w.name:null,berkas:$('berkas').textContent||null,...p}},
+  baca_desain:({layar})=>{const s=layar?cariLayar(layar):null,p={...proj,img:Object.fromEntries(Object.entries(proj.img||{}).map(([n,g])=>[n,{w:g.w,h:g.h}]))};if(s){p.screens=[s];p.logika=(proj.logika||[]).map(l=>l.nama)}return{terbuka:scr().name,tampilan:Kode.terbuka?'logika dan kode':'desain',terpilih:sel?find(sel).w.name:null,berkas:$('berkas').textContent||null,...p}},
   ubah_desain:ubahMcp,
   tangkap_layar:potretMcp,
   urungkan:()=>{if(!undoS.length)salah('Tidak ada yang bisa diurungkan.');undo();toast('Claude mengurungkan satu langkah');return'Satu langkah diurungkan.'},
-  lihat_kode:()=>{const g=gen();return`/* ===== ui.h ===== */\n${g['ui.h']}\n/* ===== ui.c ===== */\n${g['ui.c']}`},
+  lihat_kode:({berkas})=>{const g=gen(),l=Object.keys(g).filter(n=>/\.[ch]$/.test(n));if(berkas)return g[pilihM(berkas,'berkas',l)];return l.map(n=>`/* ===== ${n} ===== */\n${g[n]}`).join('\n')},
+  uji_logika:ujiLogikaMcp,
   simpan_kode:berkasKode,
   simpan_proyek:isiProyek,
   buka_proyek:async({isi,nama})=>{pakai(isi,nama);await app.invoke('lupakan_berkas');return`${nama} dimuat: ${proj.screens.length} layar, ${proj.w}x${proj.h}, LVGL ${proj.ver}.`},

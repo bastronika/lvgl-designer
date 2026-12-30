@@ -7,10 +7,31 @@
 #include "mesin.h"
 #include "panel.h"
 #include "ui_hubungan.h"
+#include "logika.h"
 
-SET_LOOP_TASK_STACK_SIZE(24 * 1024); /* setup() ikut memakai tumpukan ini; mesin membaca JSON secara rekursif */
+SET_LOOP_TASK_STACK_SIZE(48 * 1024); /* setup() ikut memakai tumpukan ini; mesin membaca JSON secara rekursif */
 
 static uint32_t detak() { return millis(); }
+
+/* Logika Lua: memorinya di PSRAM, catatannya ke serial, galatnya juga ke layar. */
+extern "C" void *logika_realloc(void *p, size_t n) { return heap_caps_realloc(p, n, MALLOC_CAP_SPIRAM); }
+
+extern "C" void logika_lapor(bool galat, const char *teks)
+{
+    Serial.printf("# %s%s\n", galat ? "GALAT LOGIKA " : "", teks);
+    if (!galat) return;
+    static lv_obj_t *l;
+    if (!l) {
+        l = lv_label_create(lv_layer_top());
+        lv_obj_set_width(l, lv_pct(100));
+        lv_obj_set_style_bg_color(l, lv_color_hex(0x8a1c1c), 0);
+        lv_obj_set_style_bg_opa(l, LV_OPA_COVER, 0);
+        lv_obj_set_style_text_color(l, lv_color_white(), 0);
+        lv_obj_set_style_pad_all(l, 8, 0);
+        lv_obj_align(l, LV_ALIGN_BOTTOM_MID, 0, 0);
+    }
+    lv_label_set_text_fmt(l, "Logika berhenti. %s", teks);
+}
 
 /* Kepala 16 byte: tanda, versi, panjang, crc32; lalu isi. Desain: "BTRD" + JSON.
  * Gambar: "BTRG" + isi dari Gambar.paket() di aset/gambar.js. */

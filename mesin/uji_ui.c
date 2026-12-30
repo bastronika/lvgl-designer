@@ -7,10 +7,15 @@
 #define ui_hub_io ui_hub_io_c
 #define ui_io_siapkan ui_io_siapkan_c
 #define ui_io_tulis ui_io_tulis_c
+#define ui_hub_nilai ui_hub_nilai_c
+#define ui_hub_atur ui_hub_atur_c
+#define ui_hub_teks ui_hub_teks_c
+#define ui_hub_baca_teks ui_hub_baca_teks_c
+#define ui_hub_pemantau ui_hub_pemantau_c
 #include "ui_hubungan.c"
 #define ui_efek_mulai ui_efek_mulai_c
 #define ui_efek_lepas ui_efek_lepas_c
 #define ui_efek_ambil ui_efek_ambil_c
 #define ui_efek_diam ui_efek_diam_c
 #include "ui_efek.c"
-#include "ui.c"
+#include "ui_semua.c"

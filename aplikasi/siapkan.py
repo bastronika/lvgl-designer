@@ -27,6 +27,9 @@ def tampilan():
     shutil.copytree(str(AKAR / "aset"), str(dist / "aset"))
     for v in ("8", "9"):
         shutil.copytree(str(AKAR / "mesin" / "build" / ("web-v" + v)), str(dist / "mesin" / v))
+    for p in (AKAR / "mesin" / "build" / "ui_lua.c", AKAR / "mesin" / "logika.h"):
+        shutil.copy(str(p), str(dist / "aset"))
+    shutil.copytree(str(AKAR / "mesin" / "build" / "periksa"), str(dist / "mesin" / "periksa"))
 
 
 def firmware():

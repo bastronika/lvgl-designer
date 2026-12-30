@@ -5,6 +5,7 @@
 #include "cJSON.h"
 #include "ui_hubungan.h"
 #include "ui_efek.h"
+#include "logika.h"
 #if LVGL_VERSION_MAJOR >= 9
 #include "src/display/lv_display_private.h" /* prev_scr, lihat mesin_muat() */
 #if __has_include("src/misc/cache/instance/lv_image_cache.h")
@@ -21,7 +22,7 @@
 #define MAKS_DALAM 17
 #define UTAMA (LV_PART_MAIN | LV_STATE_DEFAULT)
 
-typedef struct { const char * id; lv_obj_t * o; } ta_t;
+typedef struct { const char * id, * nama; lv_obj_t * o; } ta_t;
 typedef struct { lv_obj_t * kb; const char * ta; } kb_t;
 
 static lv_obj_t * layar[MAKS_LAYAR];
@@ -487,7 +488,7 @@ static void widget(const cJSON * w, lv_obj_t * induk, int dalam)
 
     ta_t * c = realloc(wid, (n_wid + 1) * sizeof(*wid));
     if(!c) { galat = "memori habis"; return; }
-    wid = c; wid[n_wid].id = teks(w, "id"); wid[n_wid++].o = o;
+    wid = c; wid[n_wid].nama = teks(w, "name"); wid[n_wid].id = teks(w, "id"); wid[n_wid++].o = o;
 
     /* Keyboard bisa mendahului textarea-nya, jadi dihubungkan setelah layar selesai. */
     if(JENIS("ta")) {
@@ -580,6 +581,19 @@ static void baca_hubungan(cJSON * akar, hubungan_t * h)
     }
 }
 
+/* ---------- logika ---------- */
+/* Siapkan daftar nama dan berkasnya. Yang lebih belakang menang bila namanya sama,
+ * jadi urutannya layar, widget, lalu hardware. */
+static void baca_logika(cJSON * akar, const hubungan_t * h)
+{
+    const cJSON * e;
+    int i = 0;
+    cJSON_ArrayForEach(e, daftar_layar) logika_nama(teks(e, "name"), baru[i++], -1);
+    for(i = n_wid - 1; i >= 0; i--) logika_nama(wid[i].nama, wid[i].o, -1);
+    for(i = 0; i < h->n_io; i++) logika_nama(h->io[i].nama, NULL, i);
+    cJSON_ArrayForEach(e, ambil(akar, "logika")) logika_berkas(teks(e, "nama"), teks(e, "isi"));
+}
+
 /* ---------- API ---------- */
 int mesin_jumlah_layar(void) { return jumlah; }
 lv_obj_t * mesin_layar(int i) { return i >= 0 && i < jumlah ? layar[i] : NULL; }
@@ -643,6 +657,8 @@ const char * mesin_muat(const char * json, const uint8_t * paket, uint32_t panja
     static efek_t efek_lama;
     hubungan_t hub_baru = {0};
     if(!galat) baca_hubungan(akar, &hub_baru);
+    if(!galat) logika_lepas();
+    if(!galat && cJSON_GetArraySize(ambil(akar, "logika")) > 0) baca_logika(akar, &hub_baru);
     free(wid); wid = NULL; n_wid = 0;
     daftar_layar = NULL;
     cJSON_Delete(akar);
@@ -681,5 +697,6 @@ const char * mesin_muat(const char * json, const uint8_t * paket, uint32_t panja
     memset(&efek, 0, sizeof(efek));
     for(i = 0; i < efek_lama.n; i++) efek_lama.e[i].o = &efek_lama.o[i];
     ui_efek_mulai(efek_lama.e, efek_lama.n);
+    logika_mulai();
     return NULL;
 }

@@ -71,6 +71,18 @@ try {
   await ubah({ op: 'proyek', ver: '8' }); const v8 = await gbr('Musik'); pasti(/LVGL 8/.test(v8.g.t) && v8.b.length > 3000, 'tangkap layar LVGL 8', v8.g.t);
   await alat('urungkan'); pasti(JSON.stringify(await desain()) === sebelum, 'urungkan');
 
+  /* logika Lua */
+  r = await ubah({ op: 'tulis_logika', nama: 'a.lua', isi: "function dua(n)\n  return n * 2\nend\n" }, { op: 'tulis_logika', nama: 'b.lua', isi: "saat('Vol', 'ubah', function(v) catat('vol', dua(v)) end)\nnanti(300, function() atur('Vol', 21) end)" });
+  pasti(!r.salah && (await desain()).logika.map(l => l.nama).join() === 'a.lua,b.lua', 'tulis logika', r.t);
+  r = await alat('uji_logika', { detik: 1 }); pasti(!r.salah && /tanpa galat/.test(r.t) && /vol 42/.test(r.t), 'uji logika', r.t);
+  r = await ubah({ op: 'tulis_logika', nama: 'c.lua', isi: 'x = 1\nif x then' }); pasti(r.salah && /c\.lua:2:/.test(r.t), 'kesalahan tulisan ditolak', r.t);
+  r = await ubah({ op: 'tulis_logika', nama: '../c.lua', isi: '' }); pasti(r.salah, 'nama berkas dibatasi', r.t);
+  r = await ubah({ op: 'tulis_logika', nama: 'c.lua', isi: "\nnanti(100, function() atur('Hilang', 1) end)", urutan: 0 }); pasti(!r.salah && /c\.lua:2: .*Hilang/.test(r.t), 'nama hilang diperingatkan', r.t);
+  r = await alat('uji_logika', { detik: 1 }); pasti(/BERHENTI/.test(r.t) && /c\.lua:2:/.test(r.t), 'galat logika dilaporkan', r.t);
+  r = await alat('lihat_kode', { berkas: 'ui_logika.c' }); pasti(!r.salah && r.t.includes('dua(n)'), 'kode logika', r.t.slice(0, 200));
+  const kl = path.join(tmp, 'kode-lua'); r = await alat('simpan_kode', { folder: kl }); pasti(!r.salah && ['ui_lua.c', 'ui_logika.c', 'logika.h'].every(f => fs.existsSync(path.join(kl, f))), 'simpan kode berlogika', r.t);
+  await ubah(...['a.lua', 'b.lua', 'c.lua'].map(nama => ({ op: 'hapus_logika', nama }))); pasti(!(await desain()).logika.length, 'hapus logika');
+
   r = await alat('lihat_kode'); pasti(r.t.includes('ui_Vol = ') && r.t.includes('ui_Lampu') === false && r.t.includes('ui_efek_mulai'), 'lihat kode');
   r = await alat('tambah_gambar', { berkas: path.join(dir, 'src-tauri/icons/128x128.png') }); const nama = r.t.split(' ')[0];
   pasti(!r.salah && /^img_\w+$/.test(nama), 'tambah gambar', r.t);
@@ -78,7 +90,7 @@ try {
   await gbr('Musik');
 
   const kode = path.join(tmp, 'kode'); r = await alat('simpan_kode', { folder: kode });
-  pasti(!r.salah && ['ui.c', 'ui.h', 'ui_gambar.c', 'ui_hubungan.c', 'ui_io.cpp', 'ui_efek.c'].every(f => fs.existsSync(path.join(kode, f))), 'simpan kode', r.t);
+  pasti(!r.salah && ['ui.c', 'ui.h', 'ui_gambar.c', 'ui_layar_musik.c', 'ui_tabel.c', 'ui_hubungan.c', 'ui_io.cpp', 'ui_efek.c'].every(f => fs.existsSync(path.join(kode, f))), 'simpan kode', r.t);
   r = await alat('simpan_kode', { folder: kode }); pasti(r.salah && /sudah ada/.test(r.t), 'tidak menimpa kode tanpa izin', r.t);
   r = await alat('simpan_kode', { folder: kode, timpa: true }); pasti(!r.salah, 'menimpa bila diminta', r.t);
 

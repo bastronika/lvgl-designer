@@ -67,6 +67,14 @@ void ui_hub_mulai(const ui_io_t * io, int n_io, ui_hub_t * hub, int n_hub);
 void ui_hub_lepas(void);
 /* Nilai masukan berubah; panggil dari utas yang sama dengan LVGL. */
 void ui_hub_masuk(int io, double nilai);
+/* Untuk kode sendiri: baca dan ubah widget atau IO dengan aturan yang sama seperti
+ * hubungan, jadi hubungan milik tujuannya ikut berjalan. o NULL = pakai nomor io. */
+double ui_hub_nilai(lv_obj_t * o, int io);
+void ui_hub_atur(lv_obj_t * o, int io, double nilai);
+void ui_hub_teks(lv_obj_t * o, int io, const char * teks);
+/* Teks label, tombol, isian, atau pilihan; NULL bila tidak punya. b dipakai bila perlu. */
+const char * ui_hub_baca_teks(lv_obj_t * o, char * b, uint32_t n);
+extern void (*ui_hub_pemantau)(lv_obj_t * o, int io); /* dipanggil setiap ada nilai yang berubah */
 int ui_hub_jumlah_io(void);
 const ui_io_t * ui_hub_io(int i);
 

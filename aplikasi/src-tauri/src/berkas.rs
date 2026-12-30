@@ -69,11 +69,22 @@ pub async fn simpan_proyek(app: AppHandle, terbuka: State<'_, Terbuka>, isi: Str
     Ok(Some(n))
 }
 
-pub const BERKAS_KODE: [&str; 8] = ["ui.c", "ui.h", "ui_gambar.c", "ui_hubungan.c", "ui_hubungan.h", "ui_io.cpp", "ui_efek.c", "ui_efek.h"];
+const BERKAS_KODE: [&str; 12] = [
+    "ui.c", "ui.h", "ui_gambar.c", "ui_tabel.c", "ui_hubungan.c", "ui_hubungan.h", "ui_io.cpp", "ui_efek.c", "ui_efek.h", "ui_logika.c", "ui_lua.c",
+    "logika.h",
+];
+
+/// Nama yang boleh ditulis saat menyimpan kode: berkas tetap di atas dan `ui_layar_<nama>.c`.
+pub fn kode_sah(n: &str) -> bool {
+    BERKAS_KODE.contains(&n)
+        || n.strip_prefix("ui_layar_").and_then(|n| n.strip_suffix(".c")).is_some_and(|n| {
+            !n.is_empty() && n.len() <= 100 && n.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+        })
+}
 
 #[tauri::command]
 pub async fn ekspor_kode(app: AppHandle, berkas: Vec<(String, String)>) -> Result<Option<String>, String> {
-    if let Some((n, _)) = berkas.iter().find(|b| !BERKAS_KODE.contains(&b.0.as_str())) {
+    if let Some((n, _)) = berkas.iter().find(|b| !kode_sah(&b.0)) {
         return Err(format!("nama berkas tidak dikenal: {n}"));
     }
     let Some(d) = app.dialog().file().blocking_pick_folder() else { return Ok(None) };
@@ -99,6 +110,16 @@ pub async fn ekspor_kode(app: AppHandle, berkas: Vec<(String, String)>) -> Resul
 #[cfg(test)]
 mod uji {
     use super::*;
+
+    #[test]
+    fn nama_kode_dibatasi() {
+        for n in ["ui.c", "ui_layar_utama_2.c", "logika.h"] {
+            assert!(kode_sah(n), "{n}");
+        }
+        for n in ["ui_layar_.c", "ui_layar_../x.c", "ui_layar_A.c", "ui_layar_a.exe", "lain.c", ""] {
+            assert!(!kode_sah(n), "{n}");
+        }
+    }
 
     #[test]
     fn tulis_menimpa_tanpa_sisa() {

@@ -8,6 +8,7 @@
 #include "mesin.h"
 #include "ui_hubungan.h"
 #include "ui_efek.h"
+#include "logika.h"
 #if LVGL_VERSION_MAJOR >= 9
 #define kirim(o, k) lv_obj_send_event(o, k, indev)
 #define lv_btn_class lv_button_class
@@ -175,6 +176,69 @@ static void uji_efek(void)
     ui_efek_diam = true;
 }
 
+/* Logika Lua: hasil pada waktu tertentu sudah diketahui. */
+static char lapor[512];
+static int n_galat;
+void logika_lapor(bool galat, const char * t) { if(galat) n_galat++; snprintf(lapor, sizeof(lapor), "%s", t); }
+
+static const char * lua_coba(const char * isi, const char * isi2)
+{
+    static char j[6000], a[2500], b[2500];
+    for(int k = 0; k < 2; k++) {
+        char * p = k ? b : a;
+        for(const char * s = k ? isi2 : isi; *s; s++) { if(*s == '\n') { *p++ = '\\'; *p++ = 'n'; } else { if(*s == '"' || *s == '\\') *p++ = '\\'; *p++ = *s; } }
+        *p = 0;
+    }
+    snprintf(j, sizeof(j), "{\"w\":480,\"h\":320,\"screens\":[{\"id\":\"s1\",\"name\":\"Satu\",\"kids\":[%s,%s,%s,%s]},{\"id\":\"s2\",\"name\":\"Dua\",\"kids\":[]}],"
+             "\"io\":[{\"id\":\"i1\",\"name\":\"mode\",\"t\":\"ser\",\"min\":0,\"max\":9},{\"id\":\"i2\",\"name\":\"pintu\",\"t\":\"in\",\"pin\":1}],"
+             "\"hub\":[{\"id\":\"h1\",\"dari\":\"i1\",\"ev\":\"ubah\",\"ke\":\"t\",\"aksi\":\"teks\",\"fmt\":\"m{}\"}],\"logika\":[{\"nama\":\"a.lua\",\"isi\":\"%s\"},{\"nama\":\"b.lua\",\"isi\":\"%s\"}]}",
+             "{\"type\":\"label\",\"id\":\"t\",\"name\":\"T\",\"p\":{\"text\":\"-\"}}", "{\"type\":\"led\",\"id\":\"l\",\"name\":\"Lampu\",\"w\":20,\"h\":20,\"p\":{\"color\":\"#ff0000\",\"on\":false}}",
+             "{\"type\":\"btn\",\"id\":\"b\",\"name\":\"Tombol\",\"w\":80,\"h\":30,\"p\":{\"text\":\"x\"}}", "{\"type\":\"slider\",\"id\":\"g\",\"name\":\"Geser\",\"w\":80,\"h\":10,\"p\":{\"val\":10,\"min\":0,\"max\":100}}", a, b);
+    lapor[0] = 0; n_galat = 0;
+    const char * g = mesin_muat(j, NULL, 0);
+    return g ? g : lapor;
+}
+#define TEKS_T lv_label_get_text(ANAK(0))
+#define NYALA (lv_led_get_brightness(ANAK(1)) > 127)
+static void galat_lua(const char * isi, const char * cari)
+{
+    lua_coba(isi, "");
+    maju(100);
+    if(!n_galat || !strstr(lapor, cari) || logika_jalan()) { printf("  logika: '%s' seharusnya gagal dengan '%s', hasil '%s'\n", isi, cari, lapor); gagal++; }
+}
+static void uji_logika(void)
+{
+    /* urutan bertahap, berkas saling memakai, dan hubungan ikut berjalan */
+    lua_coba("function maju(n) atur('mode', n); atur('Lampu', n == 2) end\nlangkah = {1000, 500}",
+             "jalankan(function() while true do for i, ms in ipairs(langkah) do maju(i); tunggu(ms) end end end)\nsaat('Tombol', 'klik', function() tulis('T', 'klik ' .. nilai('mode')) end)\nsaat('Geser', 'ubah', function(v) if v > 50 then buka('Dua') end end)");
+    maju(40); pasti(!strcmp(TEKS_T, "m1") && !NYALA, "logika: langkah pertama");
+    maju(900); pasti(!strcmp(TEKS_T, "m1"), "logika: menunggu");
+    maju(100); pasti(!strcmp(TEKS_T, "m2") && NYALA, "logika: langkah kedua");
+    kirim(ANAK(2), LV_EVENT_CLICKED); pasti(!strcmp(TEKS_T, "klik 2"), "logika: klik");
+    maju(60000 - 1040); pasti(!strcmp(TEKS_T, "m1"), "logika: tidak bergeser setelah semenit");
+    lv_slider_set_value(ANAK(3), 80, LV_ANIM_OFF); kirim(ANAK(3), LV_EVENT_VALUE_CHANGED);
+    pasti(lv_scr_act() == mesin_layar(1) && logika_jalan() && !n_galat, "logika: buka layar");
+    /* pewaktu, henti, masukan, dan rantai perubahan */
+    lua_coba("n = 0\nid = setiap(100, function() n = n + 1; tulis('T', n); if n == 3 then henti(id) end end)\nnanti(1000, function() atur('Geser', 77) end)",
+             "saat('pintu', 'tekan', function() atur('Lampu', true) end)\nsaat('pintu', 'lepas', function() atur('Lampu', false) end)\nsaat('Geser', 'ubah', function(v) atur('mode', v) end)\nsaat('mode', 'ubah', function(v) catat('mode', v, nyala('Lampu'), teks('Tombol')) end)");
+    maju(900); pasti(!strcmp(TEKS_T, "3"), "logika: setiap dan henti");
+    ui_hub_masuk(1, 0); ui_hub_masuk(1, 1); pasti(NYALA, "logika: masukan ditekan");
+    maju(200); pasti(!strcmp(lapor, "mode 77 true x"), "logika: rantai perubahan");
+    ui_hub_masuk(1, 0); pasti(!NYALA, "logika: masukan dilepas");
+    pasti(!n_galat, lapor);
+    /* galat berhenti total dan memanggil saat_galat */
+    lua_coba("saat_galat(function() atur('Lampu', true) end)\nsetiap(100, function() tulis('T', waktu()) end)", "nanti(250, function()\n  atur('Tidak', 1)\nend)");
+    maju(400); pasti(NYALA && n_galat == 1 && !logika_jalan() && strstr(lapor, "b.lua:2:") && strstr(lapor, "'Tidak'"), lapor);
+    char t[32]; snprintf(t, sizeof(t), "%s", TEKS_T); maju(400); pasti(!strcmp(t, TEKS_T), "logika: berhenti setelah galat");
+    galat_lua("x = ", "a.lua:1:"); galat_lua("while true do end", "terlalu lama"); galat_lua("jalankan(function() while true do end end)", "terlalu lama");
+    galat_lua("catat(salahketik)", "'salahketik' belum dibuat"); galat_lua("tunggu(5)", "jalankan("); galat_lua("atur('pintu', 1)", "masukan");
+    galat_lua("t = {} for i = 1, 1e9 do t[i] = ('x'):rep(1000) .. i end", "memori"); galat_lua("os.exit()", "'os'"); galat_lua("saat('mode', 'ubah', function(v) atur('mode', v + 1) end) atur('mode', 1)", "saling memicu");
+    galat_lua("function f() return f() + 1 end f()", "overflow"); galat_lua("for i = 1, 99 do setiap(10, function() end) end", "tugas"); galat_lua("atur('Lampu', 0/0)", "batas");
+    pasti(!logika_periksa("c.lua", "local a = 1") && logika_periksa("c.lua", "if a the") && strstr(logika_periksa("c.lua", "if a the"), "c.lua:1:"), "logika: periksa");
+    for(int i = 0; i < 30; i++) { lua_coba("jalankan(function() while true do tunggu(7) end end) setiap(10, function() tulis('T', teks('T')) end)", "henti(jalankan(function() end))"); maju(60); if(n_galat) { gagal++; break; } }
+    lua_coba("", ""); pasti(!n_galat, "logika: berkas kosong");
+}
+
 /* Perilaku hubungan dengan hasil yang sudah diketahui. */
 static lv_obj_t * W(int i) { return lv_obj_get_child(mesin_layar(0), i); }
 static void harus(bool ya, const char * apa) { if(!ya) { printf("  hubungan: %s\n", apa); gagal++; } }
@@ -309,6 +373,7 @@ int main(void)
     }
     uji_hubungan();
     uji_efek();
+    uji_logika();
     printf("  %d layar, %d event (%d pindah layar), %d gerakan\n", N_LAYAR, n_event, n_pindah, n_gerak);
     return gagal ? 1 : 0;
 }

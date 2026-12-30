@@ -6,6 +6,7 @@
 #include "mesin.h"
 #include "ui_hubungan.h"
 #include "ui_efek.h"
+#include "logika.h"
 #include "port_sdl.h"
 
 static void langkah(void) { lv_timer_handler(); }
@@ -45,6 +46,11 @@ void ui_io_tulis(int i, const ui_io_t * io, double v, const char * teks)
 {
     (void)io;
     EM_ASM({ if(window.ioKeluar) window.ioKeluar($0, $1, $2 ? UTF8ToString($2) : null); }, i, v, teks);
+}
+/* Catatan dan galat logika Lua. */
+void logika_lapor(bool galat, const char * teks)
+{
+    EM_ASM({ if(window.logikaLapor) window.logikaLapor(!!$0, UTF8ToString($1)); }, galat, teks);
 }
 EMSCRIPTEN_KEEPALIVE void sim_masuk(int i, double v) { ui_hub_masuk(i, v); }
 

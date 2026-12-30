@@ -18,6 +18,7 @@ static bool mulai; /* penyelarasan awal: tindakan sekali jalan ditahan */
 static double nilai_io[UI_MAKS_IO];
 static bool pernah[UI_MAKS_IO];
 static uint32_t n_event;
+void (*ui_hub_pemantau)(lv_obj_t * o, int io);
 
 /* Pengganti bila ui_io.cpp tidak dipakai. */
 __attribute__((weak)) void ui_io_siapkan(const ui_io_t * a, int n) { (void)a; (void)n; }
@@ -98,6 +99,7 @@ static void sebar(lv_obj_t * o, int i)
         if(h->saat == UI_SAAT_UBAH && (o ? h->dari && *h->dari == o : !h->dari && h->dari_io == i))
             jalan(h, v, o ? baca_teks(o, b, sizeof(b)) : NULL);
     }
+    if(ui_hub_pemantau) ui_hub_pemantau(o, i);
     dalam--;
 }
 
@@ -290,6 +292,22 @@ void ui_hub_masuk(int i, double v)
         if(h->dari || h->dari_io != i || h->saat == UI_SAAT_UBAH) continue;
         if((h->saat == UI_SAAT_LEPAS) == (v == 0)) jalan(h, 1, NULL);
     }
+}
+
+double ui_hub_nilai(lv_obj_t * o, int i) { return o ? baca(o) : i >= 0 && i < n_io ? nilai_io[i] : 0; }
+void ui_hub_atur(lv_obj_t * o, int i, double v) { if(o || (i >= 0 && i < n_io)) tulis_nilai(o, i, v); }
+void ui_hub_teks(lv_obj_t * o, int i, const char * t)
+{
+    if(o) tulis_teks(o, t);
+    else if(i >= 0 && i < n_io && io[i].jenis == UI_IO_SER) tulis_io(i, strtod(t, NULL), t);
+}
+const char * ui_hub_baca_teks(lv_obj_t * o, char * b, uint32_t n)
+{
+    if(jenis(o, &KELAS_BTN)) o = lv_obj_get_child(o, 0);
+    if(!o) return NULL;
+    if(jenis(o, &lv_label_class)) return lv_label_get_text(o);
+    if(jenis(o, &lv_checkbox_class)) return lv_checkbox_get_text(o);
+    return baca_teks(o, b, n);
 }
 
 void ui_hub_lepas(void) { n_io = n_hub = 0; }

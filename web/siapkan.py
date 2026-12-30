@@ -14,6 +14,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from server import ASET_DIR, EMCC, EMSDK, MESIN, SIM, WINDOWS, env_emcc, pustaka  # noqa: E402
 
+sys.path.insert(0, str(MESIN))
+from gabung import gabung  # noqa: E402
+
 VERSI_EM = "3.1.74"
 CABANG = {"8": "release/v8.3", "9": "release/v9.2"}
 
@@ -83,8 +86,19 @@ def bangun_mesin(v):
              "-I" + str(SIM / "lib" / ("lvgl" + v)), "-I" + str(SIM), "-I" + str(MESIN), "-I" + str(ASET_DIR),
              "-sUSE_SDL=2", "-sALLOW_MEMORY_GROWTH=1", "-sENVIRONMENT=web", "-sSTACK_SIZE=256KB",
              "-sEXPORTED_RUNTIME_METHODS=ccall,HEAPU8", "-sEXPORTED_FUNCTIONS=_main,_malloc,_free", "--shell-file", MESIN / "web.html",
-             MESIN / "web.c", MESIN / "mesin.c", MESIN / "cJSON.c", ASET_DIR / "ui_hubungan.c", ASET_DIR / "ui_efek.c", pustaka(v), "-o", keluar / "index.html",
+             MESIN / "web.c", MESIN / "mesin.c", MESIN / "cJSON.c", MESIN / "logika.c", *sorted((MESIN / "lua").glob("*.c")), ASET_DIR / "ui_hubungan.c", ASET_DIR / "ui_efek.c", pustaka(v), "-o", keluar / "index.html",
              env=env_emcc())
+
+
+def bangun_periksa():
+    keluar = MESIN / "build" / "periksa"
+    keluar.mkdir(parents=True, exist_ok=True)
+    print("== pemeriksa Lua", flush=True)
+    (MESIN / "build" / "ui_lua.c").write_text(gabung(), encoding="utf-8", newline="\n")
+    jalankan(EMCC, "-O2", "-DLV_CONF_INCLUDE_SIMPLE", "-I" + str(SIM / "conf9"), "-I" + str(SIM / "lib" / "lvgl9"), "-I" + str(MESIN), "-I" + str(ASET_DIR),
+             "-sENVIRONMENT=web", "-sALLOW_MEMORY_GROWTH=1", "-sSTACK_SIZE=256KB", "-sMODULARIZE=1", "-sEXPORT_NAME=PeriksaLua", "-sEXPORTED_RUNTIME_METHODS=ccall",
+             MESIN / "periksa.c", MESIN / "logika.c", ASET_DIR / "ui_hubungan.c", *sorted((MESIN / "lua").glob("*.c")), "-sUSE_SDL=2", pustaka("9"),
+             "-o", keluar / "periksa.js", env=env_emcc())
 
 
 if __name__ == "__main__":
@@ -93,6 +107,7 @@ if __name__ == "__main__":
         pasang_emscripten()
         for versi in CABANG:
             bangun_lvgl(versi)
-    for versi in CABANG:
-        bangun_mesin(versi)
+    with ThreadPoolExecutor(3) as kolam:
+        for hasil in [kolam.submit(bangun_mesin, versi) for versi in CABANG] + [kolam.submit(bangun_periksa)]:
+            hasil.result()
     print("Siap.")

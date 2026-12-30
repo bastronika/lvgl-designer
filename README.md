@@ -3,8 +3,9 @@
 # Bastronika LVGL Designer
 
 Perancang antarmuka LVGL dalam satu berkas: `index.html`. Buka di peramban,
-seret widget ke layar, lalu ambil `ui.c` / `ui.h` dari tab **Kode C**
-(untuk LVGL 8 atau 9). Proyek tersimpan otomatis di `localStorage`.
+seret widget ke layar, lalu ambil kode C-nya lewat **Logika** > *Simpan kode C*
+(untuk LVGL 8 atau 9). `ui.c` berisi `ui_init()`, tiap layar punya berkas sendiri
+(`ui_layar_<nama>.c`), dan hubungan serta animasi ada di `ui_tabel.c`. Proyek tersimpan otomatis di `localStorage`.
 
 Pemakaian kode di perangkat:
 
@@ -50,7 +51,7 @@ claude mcp add --scope user lvgl-designer "<lokasi aplikasi>" mcp
 ```
 
 Claude lalu bisa membaca dan mengubah desain yang sedang terbuka, melihat
-hasilnya sebagai gambar dari LVGL asli, menyimpan kode C dan proyek, dan
+hasilnya sebagai gambar dari LVGL asli, menulis dan mencoba logika Lua, menyimpan kode C dan proyek, dan
 mengunggah ke board. Tiap perubahan tampil di kanvas dan bisa dibatalkan dengan
 Ctrl+Z. Aplikasi dibuka otomatis bila belum berjalan.
 
@@ -74,6 +75,45 @@ Simulator menampilkan hardware tiruan di bawah layar. Untuk proyek sendiri,
 *Simpan kode* menyertakan `ui_hubungan.c/.h` (tanpa ketergantungan chip) dan
 `ui_io.cpp` (Arduino ESP32); panggil `ui_io_baca()` terus dari `loop()`.
 Pin yang bebas di tiap board dicatat di `aset/papan.json`.
+
+## Logika (Lua)
+
+Untuk perilaku yang tidak cukup dengan hubungan, seperti urutan waktu, mode, dan
+pengaman, tekan **Logika** (Ctrl+E). Logika ditulis dalam Lua, dipecah menjadi
+beberapa berkas, disimpan di dalam proyek, dan langsung berjalan di simulator
+maupun di board tanpa kompilasi.
+
+```lua
+-- fase.lua
+FASE = { {'Hijau', 5000}, {'Kuning', 2000}, {'Merah', 5000} }
+
+jalankan(function()
+  while true do
+    for _, f in ipairs(FASE) do
+      tulis('LabelFase', f[1])
+      tunggu(f[2])
+    end
+  end
+end)
+
+saat('TombolStop', 'klik', function() atur('relay', false) end)
+```
+
+Widget, layar, dan hardware disebut dengan namanya. Semua perintah ada di panel
+**Perintah** editor. Editornya punya saran ketik, pemeriksaan kesalahan sambil
+mengetik, pencarian di semua berkas, serta simulator dan catatan di sampingnya.
+
+* Berkas dijalankan berurutan sekali saat mulai dan berbagi variabel global.
+* Kesalahan menghentikan **seluruh** logika setelah `saat_galat()` dijalankan.
+  Di board, pesannya tampil di bawah layar dan di serial.
+* Satu panggilan yang berjalan terlalu lama tanpa `tunggu()` dihentikan; memori
+  logika paling banyak 1 MB. `io`, `os`, `require`, dan `pcall` tidak tersedia.
+* Untuk alat yang menyangkut keselamatan, pengaman utamanya tetap harus ada di
+  perangkat keras atau pengendali terpisah, bukan hanya di skrip ini.
+* Kode C yang disimpan menyertakan `ui_logika.c`, `ui_lua.c`, dan `logika.h`.
+  Buat fungsi `logika_lapor()` sendiri untuk melihat catatan dan galatnya.
+
+Penjalannya `mesin/logika.c`, di atas Lua 5.4.9 (`mesin/lua/`, lisensi MIT).
 
 ## Gaya modern
 
@@ -124,7 +164,9 @@ firmware board. `mesin/mesin.c` dan `gen()` di `index.html` harus menghasilkan
 tampilan yang sama; setiap mengubah salah satunya, jalankan:
 
 ```bash
-python mesin/uji.py      # bandingkan ui.c dan mesin piksel demi piksel, LVGL 8 dan 9
+python mesin/uji.py      # bandingkan kode C dan mesin piksel demi piksel, dan uji logika Lua, LVGL 8 dan 9
+python mesin/uji_kode.py # kompilasi tiap berkas kode C sendiri-sendiri, jalankan ekspor berlogika
+node web/uji_editor.mjs  # uji editor logika di Edge atau Chrome
 ```
 
 ```bash
@@ -163,7 +205,7 @@ Di Windows server hanya mendengarkan di localhost; ubah lewat `LVGL_HOST`.
 
 ## Upload ke board ESP32
 
-Tombol **Upload ke board** menulis firmware siap pakai dan JSON desain lewat
+Tombol **Upload** menulis firmware siap pakai dan JSON desain lewat
 USB. Bagian yang sudah sama di board dilewati, jadi setelah upload pertama
 hanya desainnya yang ditulis. Firmware lama di board ditimpa. Firmware dibangun
 dengan PlatformIO pada upload pertama atau setelah sumbernya berubah.
@@ -180,7 +222,7 @@ dan tabel partisi yang sama, sesuaikan `panel.cpp`, lalu daftarkan di
 
 Upload hanya diterima dari komputer tempat server berjalan, walaupun designer
 dibuka untuk jaringan. Widget Image tampil sebagai papan catur, dan event
-hanya bisa pindah layar. Untuk logika alat, ambil `ui.c`/`ui.h` dari tab Kode C
+hanya bisa pindah layar. Untuk logika alat, ambil `ui.c`/`ui.h` lewat *Simpan kode C*
 (contohnya env `esp32s3` di proyek firmware yang sama).
 
 ## Uji di simulator native (SDL)

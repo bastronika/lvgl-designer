@@ -11,7 +11,10 @@ body{background:var(--bg);display:grid;place-items:center;font:14px/1.4 system-u
 #canvas{display:block;width:var(--cw,auto)!important;height:var(--ch,auto)!important;image-rendering:pixelated;touch-action:none;outline:none;box-shadow:0 0 0 1px #2c4a40}
 #st{position:fixed;inset:0;display:grid;place-items:center;pointer-events:none}
 #st.galat{color:var(--red)}
-body{grid-template-rows:minmax(0,1fr) auto}
+body{grid-template-rows:minmax(0,1fr) auto auto}
+#log{width:100%;max-height:7.5em;overflow:auto;box-sizing:border-box;padding:6px 10px;background:#07110e;border-top:1px solid #263731;font:12px/1.5 ui-monospace,Consolas,monospace;color:#d6e4dc;white-space:pre-wrap}
+#log:empty{display:none}
+#log .g{color:var(--red)}
 #io{width:100%;max-height:40vh;overflow:auto;box-sizing:border-box;display:flex;flex-wrap:wrap;gap:6px;padding:8px;background:#101a17;border-top:1px solid #263731}
 #io:empty{display:none}
 #io .k{display:flex;align-items:center;gap:8px;border:1px solid #263731;border-left:3px solid #f0a25c;border-radius:6px;padding:5px 10px;font-size:13px;color:#edf3f0;min-height:28px}
@@ -26,6 +29,7 @@ body{grid-template-rows:minmax(0,1fr) auto}
 <body>
 <canvas id="canvas" tabindex="-1"></canvas>
 <div id="io" aria-label="Hardware tiruan"></div>
+<div id="log" role="log" aria-label="Catatan logika"></div>
 <div id="st">Memuat LVGL…</div>
 <script src="../../aset/gambar.js"></script>
 <script>
@@ -51,12 +55,23 @@ function tampil(p) {
     if (ke !== urutan) return;  /* sudah ada perubahan yang lebih baru */
     var q = Object.assign({}, p); delete q.img;
     var b = Gambar.paket(d, 32), j;
-    pasangIo(p);
+    pasangIo(p); document.getElementById('log').textContent = '';
     j = salin(new TextEncoder().encode(JSON.stringify(q) + '\0'));
     var g = Module.ccall('sim_muat', 'string', ['number', 'number', 'number'], [j, salin(b), b.length]);
     if (g) galat('Desain tidak bisa ditampilkan: ' + g); else { ioTampil.forEach(function (o) { if (o.awal) o.awal(); }); st.remove(); pas(); }
   });
 }
+/* Catatan logika: diteruskan ke editor bila halaman ini dibuka di dalamnya, selain itu ditampilkan di sini. */
+window.logikaLapor = function (galat, t) {
+  var induk = window.parent !== window && window.parent.logikaMasuk;
+  if (location.hash === '#kode' && induk) { induk(galat, t); return; }
+  var l = document.getElementById('log'), kosong = !l.firstChild, e = document.createElement('div');
+  e.textContent = t; if (galat) e.className = 'g';
+  l.append(e); while (l.childNodes.length > 200) l.firstChild.remove();
+  l.scrollTop = l.scrollHeight; if (kosong && !st.isConnected) pas();
+};
+/* Untuk alat uji_logika: nilai hardware dari luar. */
+window.masukLogika = function (i, v) { Module._sim_masuk(i, v); };
 /* Hardware tiruan: masukan digerakkan di sini, keluaran ditampilkan nilainya. */
 var ioNilai = {}, ioTampil = [];
 function angka(v) { return String(Math.round(v * 100) / 100); }
@@ -95,7 +110,7 @@ function pasangIo(p) {
 /* Ikut berubah saat desain diedit di tab lain. */
 var tunda;
 window.addEventListener('storage', function (e) {
-  if (e.key !== 'lvgl-designer-v1') return;
+  if (e.key !== 'lvgl-designer-v1' || location.hash === '#kode') return;  /* editor memuat ulang sendiri */
   clearTimeout(tunda);
   tunda = setTimeout(function () {
     var p = proyek();
@@ -121,7 +136,7 @@ var Module = {
 };
 /* Skala kanvas mengikuti jendela; SDL memetakan ulang koordinat sentuh. */
 function pas() {
-  var c = Module.canvas, k = Math.min(innerWidth / c.width, (innerHeight - document.getElementById('io').offsetHeight) / c.height);
+  var c = Module.canvas, k = Math.min(innerWidth / c.width, (innerHeight - document.getElementById('io').offsetHeight - document.getElementById('log').offsetHeight) / c.height);
   if (k >= 2) k = Math.floor(k);  /* mulai 2x: kelipatan bulat agar piksel tetap kotak rata */
   document.documentElement.style.setProperty('--cw', Math.floor(c.width * k) + 'px');
   document.documentElement.style.setProperty('--ch', Math.floor(c.height * k) + 'px');

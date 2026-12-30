@@ -21,6 +21,7 @@ jobs:
       - run: pip install platformio
       - run: ./web/siapkan.sh
       - run: python mesin/uji.py 4
+      - run: python mesin/uji_kode.py
       - run: node mesin/uji_berkas.js
       - run: python aplikasi/siapkan.py
       - uses: actions/upload-artifact@v4

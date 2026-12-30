@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from server import EMCC, EMSDK, MESIN, SIM, WINDOWS, env_emcc, pustaka  # noqa: E402
+from server import ASET_DIR, EMCC, EMSDK, MESIN, SIM, WINDOWS, env_emcc, pustaka  # noqa: E402
 
 VERSI_EM = "3.1.74"
 CABANG = {"8": "release/v8.3", "9": "release/v9.2"}
@@ -80,10 +80,10 @@ def bangun_mesin(v):
     keluar.mkdir(parents=True, exist_ok=True)
     print("== simulator siap pakai LVGL %s" % v, flush=True)
     jalankan(EMCC, "-O2", "-DLV_CONF_INCLUDE_SIMPLE", "-I" + str(SIM / ("conf" + v)),
-             "-I" + str(SIM / "lib" / ("lvgl" + v)), "-I" + str(SIM), "-I" + str(MESIN),
+             "-I" + str(SIM / "lib" / ("lvgl" + v)), "-I" + str(SIM), "-I" + str(MESIN), "-I" + str(ASET_DIR),
              "-sUSE_SDL=2", "-sALLOW_MEMORY_GROWTH=1", "-sENVIRONMENT=web", "-sSTACK_SIZE=256KB",
              "-sEXPORTED_RUNTIME_METHODS=ccall,HEAPU8", "-sEXPORTED_FUNCTIONS=_main,_malloc,_free", "--shell-file", MESIN / "web.html",
-             MESIN / "web.c", MESIN / "mesin.c", MESIN / "cJSON.c", pustaka(v), "-o", keluar / "index.html",
+             MESIN / "web.c", MESIN / "mesin.c", MESIN / "cJSON.c", ASET_DIR / "ui_hubungan.c", ASET_DIR / "ui_efek.c", pustaka(v), "-o", keluar / "index.html",
              env=env_emcc())
 
 

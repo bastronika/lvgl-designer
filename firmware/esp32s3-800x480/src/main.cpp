@@ -1,7 +1,8 @@
-/* Menjalankan ui.c keluaran DSM LVGL Designer di panel ESP32-S3 800x480. */
+/* Menjalankan ui.c keluaran Bastronika LVGL Designer di panel ESP32-S3 800x480. */
 #include <Arduino.h>
 #include <lvgl.h>
 #include "panel.h"
+#include "ui_hubungan.h"
 #include "ui/ui.h"
 
 extern "C" void gambar_isi(void);
@@ -12,7 +13,7 @@ void setup()
 {
     Serial.begin(115200);
     delay(200);
-    Serial.printf("\nDSM LVGL Designer - LVGL %d.%d.%d\n",
+    Serial.printf("\nBastronika LVGL Designer - LVGL %d.%d.%d\n",
                   LVGL_VERSION_MAJOR, LVGL_VERSION_MINOR, LVGL_VERSION_PATCH);
     lv_init();
     lv_tick_set_cb(detak);
@@ -35,6 +36,7 @@ void loop()
         terakhir = millis();
         sentuh_baca();
     }
+    ui_io_baca();
     lv_timer_handler();
     delay(2);
 }

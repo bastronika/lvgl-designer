@@ -3,6 +3,8 @@
  * uji.py. Nama API memakai ejaan LVGL 8; LVGL 9 menyediakan aliasnya. */
 #include "mesin.h"
 #include "cJSON.h"
+#include "ui_hubungan.h"
+#include "ui_efek.h"
 #if LVGL_VERSION_MAJOR >= 9
 #include "src/display/lv_display_private.h" /* prev_scr, lihat mesin_muat() */
 #if __has_include("src/misc/cache/instance/lv_image_cache.h")
@@ -30,7 +32,13 @@ static lv_obj_t * baru[MAKS_LAYAR];
 static const cJSON * daftar_layar;
 static ta_t * ta; static int n_ta;
 static kb_t * kb; static int n_kb;
+static int layar_ke, anak_ke; /* nomor widget yang langsung di layar; -1 di dalam panel */
+static ta_t * wid; static int n_wid; /* semua widget, untuk hubungan */
 static const char * galat;
+
+/* animasi: tabel untuk ui_efek.c beserta penunjuk objeknya */
+typedef struct { ui_efek_t * e; lv_obj_t ** o; int n; } efek_t;
+static efek_t efek;
 
 /* ---------- pembacaan JSON ---------- */
 static const cJSON * ambil(const cJSON * o, const char * k) { return cJSON_GetObjectItemCaseSensitive(o, k); }
@@ -68,6 +76,13 @@ static bool benar(const cJSON * o, const char * k) { return cJSON_IsTrue(ambil(o
 
 static lv_color_t warna(const char * s) { return lv_color_hex((uint32_t)strtoul(s[0] == '#' ? s + 1 : s, NULL, 16)); }
 
+/* Warna teks yang terbaca di atas warna s; sama dengan teksDi() di index.html. */
+static lv_color_t teks_di(const char * s)
+{
+    uint32_t n = strtoul(s[0] == '#' ? s + 1 : s, NULL, 16);
+    return lv_color_hex((n >> 16) * 299 + (n >> 8 & 255) * 587 + (n & 255) * 114 > 150000 ? 0x000000 : 0xffffff);
+}
+
 /* ---------- sumber daya ---------- */
 static const lv_font_t * font(int32_t px)
 {
@@ -101,7 +116,7 @@ static const char * baca_paket(const uint8_t * b, uint32_t panjang)
 {
     gbr_baru = NULL; n_gbr_baru = 0;
     if(!b || panjang == 0) return NULL;
-    if(panjang < 32 || memcmp(b, "DSMG", 4) != 0) return "paket gambar rusak";
+    if(panjang < 32 || memcmp(b, "BTRG", 4) != 0) return "paket gambar rusak";
     b += 16; panjang -= 16;
     uint32_t n;
     memcpy(&n, b, 4);
@@ -139,6 +154,17 @@ static const lv_img_dsc_t * cari_gambar(const char * nama, int32_t w, int32_t h,
 {
     char v[64];
     snprintf(v, sizeof(v), "%s_%s%dx%d", nama, isi ? "isi" : "", (int)w, (int)h);
+    for(int i = 0; i < n_gbr_baru; i++) if(strcmp(gbr_baru[i].nama, v) == 0) return &gbr_baru[i].d;
+    return NULL;
+}
+
+/* Ubin gradasi dari gradasi() di aset/gambar.js. */
+static const lv_img_dsc_t * cari_gradasi(const char * a, const char * b, bool hor, int32_t n)
+{
+    char v[64];
+    if(strlen(a) != 7 || strlen(b) != 7) return NULL;
+    snprintf(v, sizeof(v), "grad_%s_%s_%s%d", a + 1, b + 1, hor ? "hor" : "ver", (int)n);
+    for(char * c = v; *c; c++) if(*c >= 'A' && *c <= 'Z') *c += 'a' - 'A';
     for(int i = 0; i < n_gbr_baru; i++) if(strcmp(gbr_baru[i].nama, v) == 0) return &gbr_baru[i].d;
     return NULL;
 }
@@ -293,19 +319,38 @@ static lv_obj_t * buat(const char * t, lv_obj_t * induk, const cJSON * w, const 
         lv_img_set_src(o, g ? g : &gambar);
     }
     else if(JENIS("chart")) { o = lv_chart_create(induk); ukuran(o, w, false); grafik(o, p, ic); }
-    else if(JENIS("kb")) { o = lv_keyboard_create(induk); ukuran(o, w, false); }
+    else if(JENIS("kb")) { o = lv_keyboard_create(induk); lv_obj_set_align(o, LV_ALIGN_TOP_LEFT); ukuran(o, w, false); }
     else return NULL;
     return o;
 }
 
+/* Kaca buram dari kaca() di aset/gambar.js: latarnya sudah jadi satu gambar. */
+static void gaya_kaca(lv_obj_t * o, const cJSON * s)
+{
+    char v[32];
+    if(anak_ke < 0) return;
+    snprintf(v, sizeof(v), "kaca_%d_%d", layar_ke, anak_ke);
+    for(int i = 0; i < n_gbr_baru; i++) {
+        if(strcmp(gbr_baru[i].nama, v)) continue;
+        lv_obj_set_style_bg_opa(o, 0, UTAMA);
+        lv_obj_set_style_bg_img_src(o, &gbr_baru[i].d, UTAMA);
+        if(kosong(s, "rad")) lv_obj_set_style_radius(o, 8, UTAMA);
+    }
+}
+
 static void gaya(lv_obj_t * o, const char * t, const cJSON * s)
 {
+    const lv_style_selector_t tekan = LV_PART_MAIN | LV_STATE_PRESSED;
     const char * v = teks(s, "bg");
     if(v[0]) {
         lv_obj_set_style_bg_color(o, warna(v), UTAMA);
         lv_obj_set_style_bg_opa(o, kosong(s, "opa") ? 255 : angka(s, "opa"), UTAMA);
     }
     else if(!kosong(s, "opa")) lv_obj_set_style_bg_opa(o, angka(s, "opa"), UTAMA);
+    if((v = teks(s, "bg2"))[0]) {
+        lv_obj_set_style_bg_grad_color(o, warna(v), UTAMA);
+        lv_obj_set_style_bg_grad_dir(o, strcmp(teks(s, "gd"), "hor") == 0 ? LV_GRAD_DIR_HOR : LV_GRAD_DIR_VER, UTAMA);
+    }
     if(!kosong(s, "rad")) lv_obj_set_style_radius(o, angka(s, "rad") >= 999 ? LV_RADIUS_CIRCLE : angka(s, "rad"), UTAMA);
     if(!kosong(s, "bw")) lv_obj_set_style_border_width(o, angka(s, "bw"), UTAMA);
     if((v = teks(s, "bc"))[0]) lv_obj_set_style_border_color(o, warna(v), UTAMA);
@@ -314,6 +359,30 @@ static void gaya(lv_obj_t * o, const char * t, const cJSON * s)
     if(f) lv_obj_set_style_text_font(o, f, UTAMA);
     if((v = teks(s, "al"))[0])
         lv_obj_set_style_text_align(o, v[0] == 'l' ? LV_TEXT_ALIGN_LEFT : v[0] == 'r' ? LV_TEXT_ALIGN_RIGHT : LV_TEXT_ALIGN_CENTER, UTAMA);
+#define ANGKA(k, f) if(!kosong(s, k)) lv_obj_set_style_##f(o, angka(s, k), UTAMA)
+#define WARNA(k, f) if((v = teks(s, k))[0]) lv_obj_set_style_##f(o, warna(v), UTAMA)
+    ANGKA("bo", border_opa);
+    ANGKA("opv", opa);
+    ANGKA("to", text_opa);
+    ANGKA("ls", text_letter_space);
+    ANGKA("sh", shadow_width);
+    WARNA("shc", shadow_color);
+    ANGKA("sho", shadow_opa);
+    ANGKA("shx", shadow_ofs_x);
+    ANGKA("shy", shadow_ofs_y);
+    ANGKA("shs", shadow_spread);
+    gaya_kaca(o, s);
+    v = teks(s, "tk");
+    if(strcmp(v, "ciut") == 0) {
+        lv_obj_set_style_transform_width(o, -4, tekan);
+        lv_obj_set_style_transform_height(o, -4, tekan);
+    }
+    else if(strcmp(v, "cahaya") == 0) {
+        lv_obj_set_style_shadow_width(o, 28, tekan);
+        lv_obj_set_style_shadow_color(o, warna(kosong(s, "bg") ? "#2196f3" : teks(s, "bg")), tekan);
+        lv_obj_set_style_shadow_opa(o, 170, tekan);
+        lv_obj_set_style_shadow_spread(o, 2, tekan);
+    }
     if((v = teks(s, "ic"))[0]) {
         lv_color_t c = warna(v);
         const lv_style_selector_t ind = LV_PART_INDICATOR | LV_STATE_DEFAULT, cek = LV_PART_INDICATOR | LV_STATE_CHECKED,
@@ -323,8 +392,84 @@ static void gaya(lv_obj_t * o, const char * t, const cJSON * s)
         if(JENIS("arc") || JENIS("spin")) lv_obj_set_style_arc_color(o, c, ind);
         if(JENIS("sw") || JENIS("cb")) lv_obj_set_style_bg_color(o, c, cek);
         if(JENIS("cb")) lv_obj_set_style_border_color(o, c, ind);
+        if(JENIS("roller")) {
+            lv_obj_set_style_bg_color(o, c, LV_PART_SELECTED | LV_STATE_DEFAULT);
+            lv_obj_set_style_text_color(o, teks_di(v), LV_PART_SELECTED | LV_STATE_DEFAULT);
+        }
+    }
+    if((JENIS("slider") || JENIS("bar") || JENIS("sw")) && !kosong(s, "rad"))
+        lv_obj_set_style_radius(o, angka(s, "rad") >= 999 ? LV_RADIUS_CIRCLE : angka(s, "rad"), LV_PART_INDICATOR | LV_STATE_DEFAULT);
+    if((JENIS("slider") || JENIS("bar")) && (v = teks(s, "ic2"))[0]) {
+        lv_obj_set_style_bg_grad_color(o, warna(v), LV_PART_INDICATOR | LV_STATE_DEFAULT);
+        lv_obj_set_style_bg_grad_dir(o, LV_GRAD_DIR_HOR, LV_PART_INDICATOR | LV_STATE_DEFAULT);
+    }
+    if((JENIS("slider") || JENIS("arc") || JENIS("sw")) && (v = teks(s, "kn"))[0])
+        lv_obj_set_style_bg_color(o, warna(v), LV_PART_KNOB | LV_STATE_DEFAULT);
+    if(JENIS("arc") || JENIS("spin")) {
+        ANGKA("aw", arc_width);
+        if(!kosong(s, "aw")) lv_obj_set_style_arc_width(o, angka(s, "aw"), LV_PART_INDICATOR | LV_STATE_DEFAULT);
+        WARNA("tr", arc_color);
+        ANGKA("tro", arc_opa);
+    }
+    if(JENIS("chart")) {
+        WARNA("tr", line_color);
+        ANGKA("tro", line_opa);
+    }
+    if(JENIS("kb")) {
+        if((v = teks(s, "tr"))[0]) lv_obj_set_style_bg_color(o, warna(v), LV_PART_ITEMS | LV_STATE_DEFAULT);
+        if(!kosong(s, "tro")) lv_obj_set_style_bg_opa(o, angka(s, "tro"), LV_PART_ITEMS | LV_STATE_DEFAULT);
     }
 }
+
+/* ---------- animasi dan gimmick ---------- */
+static int cari(const char * v, const char * const * d, int n)
+{
+    for(int i = 0; i < n; i++) if(strcmp(v, d[i]) == 0) return i;
+    return -1;
+}
+#define CARI(v, d) cari(v, d, sizeof(d) / sizeof(d[0]))
+#define PILIH(v, d) (CARI(v, d) + 1)
+
+static void tambah_efek(lv_obj_t * o, ui_efek_t e)
+{
+    ui_efek_t * a = realloc(efek.e, (efek.n + 1) * sizeof(*a));
+    if(a) efek.e = a;
+    lv_obj_t ** b = realloc(efek.o, (efek.n + 1) * sizeof(*b));
+    if(b) efek.o = b;
+    if(!a || !b) { galat = "memori habis"; return; }
+    efek.e[efek.n] = e;
+    efek.o[efek.n++] = o;
+}
+
+/* Urutan nama harus sama dengan enum di ui_efek.h. */
+static void baca_efek(lv_obj_t * o, const char * t, const cJSON * s)
+{
+    static const char * const MASUK[] = {"pudar", "naik", "turun", "kiri", "kanan", "pantul"};
+    static const char * const GERAK[] = {"denyut", "kedip", "napas", "apung", "goyang"};
+    static const char * const TEKAN[] = {"riak", "getar"};
+    ui_efek_t e = {0};
+    e.masuk = PILIH(teks(s, "an"), MASUK);
+    e.gerak = PILIH(teks(s, "gl"), GERAK);
+    e.tekan = PILIH(teks(s, "tk"), TEKAN);
+    e.isi = ((JENIS("slider") || JENIS("bar") || JENIS("arc")) && !kosong(s, "ni")) || (JENIS("label") && !kosong(s, "kt"));
+    e.tunda = angka(s, "and");
+    e.tempo = kosong(s, "gt") ? 1600 : angka(s, "gt");
+    if(e.masuk || e.gerak || e.tekan || e.isi) tambah_efek(o, e);
+}
+
+static void baca_hias(lv_obj_t * o, const cJSON * s)
+{
+    static const char * const HIAS[] = {"salju", "bintang", "gelembung"};
+    ui_efek_t e = {0};
+    e.hias = PILIH(teks(s, "gim"), HIAS);
+    if(!e.hias) return;
+    e.jumlah = kosong(s, "gimn") ? 16 : angka(s, "gimn");
+    const char * v = teks(s, "gimw");
+    e.warna = v[0] ? strtoul(v + 1, NULL, 16) : 0xffffff;
+    tambah_efek(o, e);
+}
+
+static void lepas_efek(efek_t * e) { free(e->e); free(e->o); memset(e, 0, sizeof(*e)); }
 
 static void widget(const cJSON * w, lv_obj_t * induk, int dalam)
 {
@@ -338,6 +483,11 @@ static void widget(const cJSON * w, lv_obj_t * induk, int dalam)
     gaya(o, t, s);
     if(benar(p, "hidden")) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
     pasang_event(o, ambil(w, "e"));
+    baca_efek(o, t, s);
+
+    ta_t * c = realloc(wid, (n_wid + 1) * sizeof(*wid));
+    if(!c) { galat = "memori habis"; return; }
+    wid = c; wid[n_wid].id = teks(w, "id"); wid[n_wid++].o = o;
 
     /* Keyboard bisa mendahului textarea-nya, jadi dihubungkan setelah layar selesai. */
     if(JENIS("ta")) {
@@ -351,7 +501,83 @@ static void widget(const cJSON * w, lv_obj_t * induk, int dalam)
         kb = b; kb[n_kb].kb = o; kb[n_kb++].ta = teks(p, "ta");
     }
     const cJSON * k;
+    anak_ke = -1;
     cJSON_ArrayForEach(k, ambil(w, "kids")) widget(k, o, dalam + 1);
+}
+
+/* ---------- hubungan dan hardware ---------- */
+typedef struct {
+    ui_io_t * io; ui_hub_t * hub; lv_obj_t ** objek;
+    int n_io, n_hub;
+    cJSON * teks_io, * teks_hub; /* pemilik nama dan format yang dirujuk tabel */
+} hubungan_t;
+
+static void lepas_hubungan(hubungan_t * h)
+{
+    free(h->io); free(h->hub); free(h->objek);
+    cJSON_Delete(h->teks_io); cJSON_Delete(h->teks_hub);
+    memset(h, 0, sizeof(*h));
+}
+
+static double pecahan(const cJSON * o, const char * k)
+{
+    const cJSON * v = ambil(o, k);
+    double d = cJSON_IsNumber(v) ? v->valuedouble : cJSON_IsString(v) ? strtod(v->valuestring, NULL) : cJSON_IsTrue(v);
+    return d > 1e6 ? 1e6 : d < -1e6 ? -1e6 : d == d ? d : 0;
+}
+
+static bool ujung(const char * id, const hubungan_t * h, lv_obj_t ** o, int8_t * nomor)
+{
+    *o = NULL; *nomor = -1;
+    if(!id[0]) return false;
+    for(int i = 0; i < n_wid; i++) if(strcmp(wid[i].id, id) == 0) { *o = wid[i].o; return true; }
+    const cJSON * e;
+    int i = 0;
+    cJSON_ArrayForEach(e, h->teks_io) {
+        if(i >= h->n_io) break;
+        if(strcmp(teks(e, "id"), id) == 0) { *nomor = i; return true; }
+        i++;
+    }
+    i = 0;
+    cJSON_ArrayForEach(e, daftar_layar) { if(strcmp(teks(e, "id"), id) == 0) { *o = baru[i]; return true; } i++; }
+    return false;
+}
+
+static void baca_hubungan(cJSON * akar, hubungan_t * h)
+{
+    /* Urutan harus sama dengan enum di ui_hubungan.h. */
+    static const char * const JENIS_IO[] = {"out", "pwm", "servo", "bl", "in", "adc", "ser"};
+    static const char * const SAAT[] = {"ubah", "klik", "tekan", "lepas"};
+    static const char * const AKSI[] = {"nilai", "ikut", "teks", "tampil", "isi_nilai", "tambah", "nyalakan", "matikan", "tukar",
+                                        "isi_teks", "tampilkan", "sembunyikan", "tukar_tampil", "layar"};
+    memset(h, 0, sizeof(*h));
+    h->teks_io = cJSON_DetachItemFromObjectCaseSensitive(akar, "io");
+    h->teks_hub = cJSON_DetachItemFromObjectCaseSensitive(akar, "hub");
+    int a = cJSON_GetArraySize(h->teks_io), b = cJSON_GetArraySize(h->teks_hub);
+    if(a > UI_MAKS_IO) { galat = "hardware terlalu banyak"; return; }
+    h->io = calloc(a + 1, sizeof(*h->io));
+    h->hub = calloc(b + 1, sizeof(*h->hub));
+    h->objek = calloc(2 * b + 1, sizeof(*h->objek));
+    if(!h->io || !h->hub || !h->objek) { galat = "memori habis"; return; }
+    const cJSON * e;
+    cJSON_ArrayForEach(e, h->teks_io) {
+        int j = CARI(teks(e, "t"), JENIS_IO);
+        if(j < 0) { galat = "jenis hardware tidak dikenal"; return; }
+        ui_io_t * p = &h->io[h->n_io++];
+        p->nama = teks(e, "name"); p->jenis = j; p->pin = angka(e, "pin"); p->balik = benar(e, "balik");
+        p->tarik = angka(e, "tarik"); p->min = pecahan(e, "min"); p->max = pecahan(e, "max"); p->awal = pecahan(e, "awal"); p->frek = angka(e, "frek");
+    }
+    cJSON_ArrayForEach(e, h->teks_hub) {
+        ui_hub_t * p = &h->hub[h->n_hub];
+        lv_obj_t ** o = &h->objek[2 * h->n_hub];
+        int s = CARI(teks(e, "ev"), SAAT), k = CARI(teks(e, "aksi"), AKSI);
+        if(s < 0 || k < 0 || !ujung(teks(e, "dari"), h, &o[0], &p->dari_io) || !ujung(teks(e, "ke"), h, &o[1], &p->ke_io)) continue;
+        p->dari = o[0] ? &o[0] : NULL; p->ke = o[1] ? &o[1] : NULL;
+        p->saat = s; p->aksi = k; p->op = teks(e, "op")[0];
+        p->ambang = pecahan(e, "amb"); p->nilai = pecahan(e, "val"); p->fmt = teks(e, "fmt");
+        p->des = angka(e, "des"); p->skala = benar(e, "sk");
+        h->n_hub++;
+    }
 }
 
 /* ---------- API ---------- */
@@ -384,29 +610,52 @@ const char * mesin_muat(const char * json, const uint8_t * paket, uint32_t panja
             lv_obj_set_style_bg_color(l, warna(kosong(s, "bg") ? "#ffffff" : teks(s, "bg")), UTAMA);
             lv_obj_set_style_bg_opa(l, 255, UTAMA);
         }
+        const lv_img_dsc_t * g = NULL;
+        if(!kosong(s, "gbr")) g = cari_gambar(teks(s, "gbr"), lebar, tinggi, strcmp(teks(s, "gbrm"), "regang") != 0);
         if(!kosong(s, "bg2")) {
-            lv_obj_set_style_bg_grad_color(l, warna(teks(s, "bg2")), UTAMA);
-            lv_obj_set_style_bg_grad_dir(l, strcmp(teks(s, "arah"), "hor") == 0 ? LV_GRAD_DIR_HOR : LV_GRAD_DIR_VER, UTAMA);
+            bool hor = strcmp(teks(s, "arah"), "hor") == 0;
+            const lv_img_dsc_t * u = g ? NULL : cari_gradasi(kosong(s, "bg") ? "#ffffff" : teks(s, "bg"), teks(s, "bg2"), hor, hor ? lebar : tinggi);
+            if(u) {
+                g = u;
+#if LVGL_VERSION_MAJOR >= 9
+                lv_obj_set_style_bg_image_tiled(l, true, UTAMA);
+#else
+                lv_obj_set_style_bg_img_tiled(l, true, UTAMA);
+#endif
+            }
+            else {
+                lv_obj_set_style_bg_grad_color(l, warna(teks(s, "bg2")), UTAMA);
+                lv_obj_set_style_bg_grad_dir(l, hor ? LV_GRAD_DIR_HOR : LV_GRAD_DIR_VER, UTAMA);
+            }
         }
-        if(!kosong(s, "gbr")) {
-            const lv_img_dsc_t * g = cari_gambar(teks(s, "gbr"), lebar, tinggi, strcmp(teks(s, "gbrm"), "regang") != 0);
-            if(g) lv_obj_set_style_bg_img_src(l, g, UTAMA);
-        }
-        cJSON_ArrayForEach(w, ambil(s, "kids")) widget(w, l, 0);
+        if(g) lv_obj_set_style_bg_img_src(l, g, UTAMA);
+        baca_hias(l, s);
+        layar_ke = i - 1;
+        int nomor = 0;
+        cJSON_ArrayForEach(w, ambil(s, "kids")) { anak_ke = nomor++; widget(w, l, 0); }
     }
     for(int k = 0; k < n_kb; k++)
         for(int j = 0; j < n_ta; j++)
             if(strcmp(kb[k].ta, ta[j].id) == 0) { lv_keyboard_set_textarea(kb[k].kb, ta[j].o); break; }
     free(ta); ta = NULL; n_ta = 0;
     free(kb); kb = NULL; n_kb = 0;
+    static hubungan_t hub;
+    static efek_t efek_lama;
+    hubungan_t hub_baru = {0};
+    if(!galat) baca_hubungan(akar, &hub_baru);
+    free(wid); wid = NULL; n_wid = 0;
     daftar_layar = NULL;
     cJSON_Delete(akar);
 
     if(galat) {
         for(i = 0; i < n; i++) if(baru[i]) lv_obj_del(baru[i]);
         free(gbr_baru); gbr_baru = NULL;
+        lepas_hubungan(&hub_baru);
+        lepas_efek(&efek);
         return galat;
     }
+    ui_hub_lepas();
+    ui_efek_lepas();
     lv_obj_t * lama[MAKS_LAYAR];
     int n_lama = jumlah;
     memcpy(lama, layar, sizeof(lama));
@@ -424,5 +673,13 @@ const char * mesin_muat(const char * json, const uint8_t * paket, uint32_t panja
 #endif
     free(gbr);
     gbr = gbr_baru; gbr_baru = NULL;
+    lepas_hubungan(&hub);
+    hub = hub_baru;
+    ui_hub_mulai(hub.io, hub.n_io, hub.hub, hub.n_hub);
+    lepas_efek(&efek_lama);
+    efek_lama = efek;
+    memset(&efek, 0, sizeof(efek));
+    for(i = 0; i < efek_lama.n; i++) efek_lama.e[i].o = &efek_lama.o[i];
+    ui_efek_mulai(efek_lama.e, efek_lama.n);
     return NULL;
 }

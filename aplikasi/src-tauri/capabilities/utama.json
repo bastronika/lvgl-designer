@@ -13,6 +13,9 @@
     "allow-ekspor-kode",
     "allow-daftar-board",
     "allow-unggah",
-    { "identifier": "opener:allow-open-url", "allow": [{ "url": "https://dsmulyo.co.id" }, { "url": "https://dsmulyo.co.id/*" }] }
+    "allow-mcp-siap",
+    "allow-mcp-atur",
+    "allow-mcp-jawab",
+    { "identifier": "opener:allow-open-url", "allow": [{ "url": "https://github.com/bastronika" }, { "url": "https://github.com/bastronika/*" }] }
   ]
 }

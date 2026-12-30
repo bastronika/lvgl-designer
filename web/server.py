@@ -8,7 +8,7 @@
     GET  /mesin/<8|9>/...   simulator siap pakai: membaca JSON proyek, tanpa kompilasi
 
     Khusus dari komputer ini sendiri (localhost), lihat boleh_lokal():
-    GET  /api/board         profil board (firmware/papan.json) dan port USB
+    GET  /api/board         profil board (aset/papan.json) dan port USB
     POST /api/upload        {"proyek":…, "papan":…, "port":…} -> mulai build + flash
     GET  /api/upload        keadaan dan log upload terakhir
 
@@ -51,7 +51,11 @@ MAKS_BODY = 1 << 20          # 1 MB JSON proyek
 MAKS_GAMBAR = 6 << 20        # ukuran partisi gambar di board
 SIMPAN_BUILD = 40            # build lama di luar ini dihapus
 POLA_HASH = re.compile(r"^[0-9a-f]{24}$")
-ASET = {"dsm-mark.png": "image/png", "Montserrat-Medium.ttf": "font/ttf"}
+ASET_DIR = AKAR / "aset"
+ASET = {"logo.svg": "image/svg+xml", "Montserrat-Medium.ttf": "font/ttf", "gambar.js": "text/javascript; charset=utf-8",
+        "papan.json": "application/json", "ui_hubungan.c": "text/plain; charset=utf-8", "ui_hubungan.h": "text/plain; charset=utf-8",
+        "ui_efek.c": "text/plain; charset=utf-8", "ui_efek.h": "text/plain; charset=utf-8",
+        "ui_io.cpp": "text/plain; charset=utf-8"}
 BERKAS_SIM = {
     "index.html": "text/html; charset=utf-8",
     "index.js": "text/javascript; charset=utf-8",
@@ -63,7 +67,7 @@ kunci_build = threading.Lock()
 
 MESIN = AKAR / "mesin"
 FIRMWARE = AKAR / "firmware"
-PAPAN = json.loads((FIRMWARE / "papan.json").read_text(encoding="utf-8"))
+PAPAN = json.loads((ASET_DIR / "papan.json").read_text(encoding="utf-8"))
 kunci_upload = threading.Lock()
 upload = {"jalan": False, "ok": None, "tahap": "", "log": ""}  # type: Dict[str, object]
 
@@ -116,7 +120,7 @@ def status() -> Dict[str, object]:
 def sidik_alat(v: str) -> bytes:
     """Bagian hash dari alat build: kalau pustaka/shell berubah, cache tidak berlaku."""
     h = hashlib.sha256()
-    for p in (SIM / "web_main.c", SIM / "web_shell.html", SIM / "gambar_pengganti.h", pustaka(v)):
+    for p in (SIM / "web_main.c", SIM / "web_shell.html", SIM / "gambar_pengganti.h", ASET_DIR / "ui_hubungan.c", ASET_DIR / "ui_efek.c", pustaka(v)):
         st = p.stat()
         h.update(("%s:%d:%d" % (p.name, st.st_size, int(st.st_mtime))).encode())
     return h.digest()
@@ -144,8 +148,11 @@ def buat_ui(proyek: bytes, t: Path) -> Optional[str]:
         return bersihkan_pesan(r.stderr.decode("utf-8", "replace"), str(t))
     # Setiap nama gambar di ui.h diberi gambar pengganti agar bisa di-link.
     nama_gambar = re.findall(r"LV_(?:IMAGE|IMG)_DECLARE\((\w+)\)", (t / "ui.h").read_text(encoding="utf-8"))
+    lib = t / "ui_gambar.c"  # ada bila desain memakai gradasi
+    isi = lib.read_text(encoding="utf-8") if lib.exists() else ""
+    ada = set(re.findall(r"_dsc_t (\w+) =", isi))
     (t / "gambar.c").write_text('#include "gambar_pengganti.h"\n'
-                                + "".join("GAMBAR(%s)\n" % n for n in nama_gambar), encoding="utf-8")
+                                + "".join("GAMBAR(%s)\n" % n for n in nama_gambar if n not in ada) + isi, encoding="utf-8")
     return None
 
 
@@ -179,11 +186,11 @@ def bangun(proyek: bytes) -> Tuple[int, Dict[str, object]]:
 
         perintah = [
             str(EMCC), "-O2", "-DLV_CONF_INCLUDE_SIMPLE",
-            "-I" + str(SIM / ("conf" + v)), "-I" + str(SIM / "lib" / ("lvgl" + v)), "-I" + str(SIM), "-I" + tmp,
+            "-I" + str(SIM / ("conf" + v)), "-I" + str(SIM / "lib" / ("lvgl" + v)), "-I" + str(SIM), "-I" + str(ASET_DIR), "-I" + tmp,
             "-DLEBAR=%d" % layar["w"], "-DTINGGI=%d" % layar["h"],
             "-sUSE_SDL=2", "-sALLOW_MEMORY_GROWTH=1", "-sENVIRONMENT=web",
             "--shell-file", str(SIM / "web_shell.html"),
-            str(SIM / "web_main.c"), str(t / "ui.c"), str(t / "gambar.c"), str(pustaka(v)),
+            str(SIM / "web_main.c"), str(t / "ui.c"), str(t / "gambar.c"), str(ASET_DIR / "ui_hubungan.c"), str(ASET_DIR / "ui_efek.c"), str(pustaka(v)),
             "-o", str(t / "index.html"),
         ]
         mulai = time.time()
@@ -258,7 +265,7 @@ def kerjakan_upload(dir_fw: Path, desain: bytes, gambar: bytes, port: str) -> No
             os.utime(str(hasil / "firmware.bin"))
         upload["tahap"] = "Menulis ke board di " + port
         # Kepala 16 byte: dibaca firmware di src/main_mesin.cpp.
-        (tmp / "desain.bin").write_bytes(struct.pack("<4sIII", b"DSMD", 1, len(desain), zlib.crc32(desain)) + desain)
+        (tmp / "desain.bin").write_bytes(struct.pack("<4sIII", b"BTRD", 1, len(desain), zlib.crc32(desain)) + desain)
         (tmp / "gambar.bin").write_bytes(gambar)
         python_pio = next(p for p in (Path(str(PIO)).with_name("python.exe"), Path(str(PIO)).with_name("python")) if p.exists())
         ok = jalankan_catat([str(python_pio), str(AKAR / "web" / "flash.py"), port, str(hasil), str(tmp / "desain.bin"),
@@ -282,7 +289,7 @@ def mulai_upload(isi: bytes) -> Tuple[int, Dict[str, object]]:
         gambar = base64.b64decode(d["gambar"], validate=True)
     except (ValueError, KeyError, TypeError):
         return 400, {"galat": "permintaan tidak lengkap"}
-    if len(gambar) < 32 or gambar[:4] != b"DSMG":
+    if len(gambar) < 32 or gambar[:4] != b"BTRG":
         return 400, {"galat": "paket gambar rusak"}
     if len(gambar) > MAKS_GAMBAR:
         return 400, {"galat": "gambar di desain ini melebihi 6 MB; kurangi jumlah atau ukurannya"}

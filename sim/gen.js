@@ -27,15 +27,13 @@ let js = html.split('<script>').pop().split('</script>')[0];
 js = js.trim().replace(/^\{/, '').replace(/\}\s*$/, '');
 js = js.split('/* ---------- pointer interaction')[0];
 js = js.replace('const $=i=>document.getElementById(i);', 'const $=$override;');
-const D = new Function('document', '$override', 'Gambar', js + `;return{T,EV,AN,S,gen,sample,mk,uid,
+const D = new Function('document', '$override', 'Gambar', js + `;return{T,EV,AN,S,EF,IOT,AKSI,SAAT,aksiUntuk,saatUntuk,ujung,gen,sample,mk,uid,
   ambil:()=>proj,pasang:p=>{proj=p}};`)({}, () => ({ value: '10' }), Gambar);
 
 /* ---------- validasi proyek dari luar ---------- */
 class Galat extends Error {}
 const tolak = m => { throw new Galat(m); };
 const HEX = /^#[0-9a-fA-F]{6}$/;
-const FONT = new Set(D.S.find(x => x[0] === 'font')[2].map(x => x[0]));
-const RATA = new Set(D.S.find(x => x[0] === 'al')[2].map(x => x[0]));
 const EVS = new Set(D.EV.map(x => x[0]));
 const ANS = new Set(D.AN.map(x => x[0]));
 const TEKS_P = new Set(['text', 'ph', 'opts', 'src', 'pts', 'ta', 'ctype']);
@@ -97,10 +95,13 @@ function bersihkan(p) {
       else if (ANGKA_P.has(k)) b.p[k] = angkaAtauKosong(v, `${apa} ${k}`);
     }
     const s = w.s || {};
-    for (const k of ['bg', 'bc', 'tc', 'ic']) if (s[k]) b.s[k] = warna(s[k], `${apa} ${k}`);
-    for (const k of ['opa', 'rad', 'bw']) if (s[k] !== undefined) b.s[k] = angkaAtauKosong(s[k], `${apa} ${k}`);
-    if (s.font) { if (!FONT.has(String(s.font))) tolak(`${apa}: ukuran font tidak tersedia`); b.s.font = String(s.font); }
-    if (s.al) { if (!RATA.has(s.al)) tolak(`${apa}: perataan tidak dikenal`); b.s.al = s.al; }
+    for (const [k, , j, , batas] of D.S) {
+      const v = s[k];
+      if (v === undefined || v === null || v === '') continue;
+      if (j === 'color') b.s[k] = warna(v, `${apa} ${k}`);
+      else if (Array.isArray(j)) { if (!j.some(x => x[0] === String(v))) tolak(`${apa} ${k}: pilihan tidak dikenal`); b.s[k] = String(v); }
+      else b.s[k] = batas ? bulat(v, batas[0], batas[1], `${apa} ${k}`) : angkaAtauKosong(v, `${apa} ${k}`);
+    }
     const e = w.e || {};
     if (e.ev !== undefined) { if (!EVS.has(e.ev)) tolak(`${apa}: event tidak dikenal`); b.e.ev = e.ev; }
     if (e.anim !== undefined) { if (!ANS.has(e.anim)) tolak(`${apa}: animasi tidak dikenal`); b.e.anim = e.anim; }
@@ -117,8 +118,25 @@ function bersihkan(p) {
       id: teks(s.id, 64, `layar ${i + 1}`), name: teks(s.name, 64, `layar ${i + 1}`) || `Layar${i + 1}`,
       bg: warna(s.bg, `layar ${i + 1} latar`),
       bg2: warna(s.bg2, `layar ${i + 1} gradasi`), arah: s.arah === 'hor' ? 'hor' : 'ver', gbrm: s.gbrm === 'regang' ? 'regang' : 'isi',
+      gim: D.EF.gim.includes(s.gim) ? s.gim : '', gimn: bulat(s.gimn ?? 16, 4, 40, `layar ${i + 1} partikel`), gimw: warna(s.gimw, `layar ${i + 1} partikel`),
       gbr: s.gbr && Object.hasOwn(hasil.img || {}, s.gbr) ? s.gbr : '', kids: s.kids.map((k, j) => widget(k, 0, `layar ${i + 1} widget ${j + 1}`)),
     });
+  });
+  const daftar = (l, n, apa) => { if (l == null) return []; if (!Array.isArray(l) || l.length > n) tolak(`${apa} rusak atau terlalu banyak`); return l; };
+  const real = (v, apa) => { const n = Number(v ?? 0); if (!Number.isFinite(n) || Math.abs(n) > 1e6) tolak(`${apa}: harus angka`); return n; };
+  hasil.io = daftar(p.io, 32, 'hardware').map((x, i) => {
+    const apa = `hardware ${i + 1}`;
+    if (!x || !Object.hasOwn(D.IOT, x.t)) tolak(`${apa}: jenis tidak dikenal`);
+    if (!/^\w{1,32}$/.test(x.name)) tolak(`${apa}: nama tidak sah`);
+    return { id: teks(x.id, 64, apa), name: x.name, t: x.t, pin: bulat(x.pin ?? -1, -1, 48, `${apa} pin`), balik: !!x.balik, tarik: bulat(x.tarik ?? 0, 0, 2, `${apa} tarik`),
+      min: real(x.min, apa), max: real(x.max, apa), awal: typeof x.awal === 'boolean' ? x.awal : real(x.awal, apa), frek: bulat(x.frek ?? 0, 0, 19000, `${apa} frekuensi`) };
+  });
+  hasil.hub = daftar(p.hub, 200, 'hubungan').map((x, i) => {
+    const apa = `hubungan ${i + 1}`;
+    if (!x || !Object.hasOwn(D.SAAT, x.ev) || !Object.hasOwn(D.AKSI, x.aksi)) tolak(`${apa}: jenis tidak dikenal`);
+    if (!['', '>', '<', '=', undefined].includes(x.op)) tolak(`${apa}: syarat tidak dikenal`);
+    return { id: teks(x.id, 64, apa), dari: teks(x.dari, 64, apa), ev: x.ev, ke: teks(x.ke, 64, apa), aksi: x.aksi, op: x.op || '', amb: real(x.amb, apa), val: real(x.val, apa),
+      fmt: teks(x.fmt, 200, apa), des: bulat(x.des ?? 0, 0, 3, `${apa} desimal`), sk: !!x.sk };
   });
   return hasil;
 }
@@ -133,6 +151,7 @@ function acak(benih) {
   proj.img = { img_a: { w: 1, h: 1 }, img_b: { w: 1, h: 1 } };
   for (const s of proj.screens) {
     if (ya(.5)) { s.bg2 = wrn(); s.arah = satu(['ver', 'hor']); }
+    if (ya(.5)) { s.gim = satu(D.EF.gim); s.gimn = r(4, 40); if (ya(.5)) s.gimw = wrn(); }
     if (ya(.4)) { s.gbr = satu(['img_a', 'img_b', 'hilang']); s.gbrm = satu(['isi', 'regang']); }
   }
   const teksAcak = () => satu(['Suhu 26\u00b0C', '', 'a', 'Baris satu\nBaris dua', '"kutip" \\ 100%', 'Teks yang cukup panjang untuk terpotong atau melipat']);
@@ -158,6 +177,8 @@ function acak(benih) {
         if (ya(.4)) w.s.bw = r(0, 6);
         if (ya(.5)) w.s.font = satu(S.find(x => x[0] === 'font')[2])[0];
         if (ya(.4)) w.s.al = satu(['left', 'center', 'right']);
+        for (const [k, , j, , b] of S) if (!(k in w.s) && (j !== 'num' || b) && !['font', 'al'].includes(k) && ya(.2)) w.s[k] = j === 'color' ? wrn() : j === 'opa' ? r(0, 255) : j === 'num' ? r(b[0], b[1]) : satu(j)[0];
+        if (['obj', 'btn'].includes(t) && ya(.6)) w.s.kc = r(1, 30);
         if (ya(.6)) w.e = { ev: satu(D.EV)[0], go: ya(.8) ? satu(proj.screens).id : satu(['', 'tidakada']), anim: satu(D.AN)[0] };
         l.push(w);
         if (t === 'kb') { const x = s.kids.find(k => k.type === 'ta'); if (x) p.ta = x.id; }
@@ -166,6 +187,20 @@ function acak(benih) {
     };
     isi(s.kids, 0);
   }
+  /* hubungan acak, termasuk lingkaran, tujuan hilang, dan aksi yang tidak cocok */
+  proj.io = Object.keys(D.IOT).map(t => ({ id: uid(), name: 'io_' + t, t, pin: r(0, 48), balik: ya(.3), tarik: r(0, 2), min: r(-20, 0), max: satu([0, 50, 99.5]), awal: t === 'out' ? ya(.5) : r(0, 100), frek: 5000 }));
+  const semua = [];
+  const kumpul = l => l.forEach(w => { semua.push(w.id); if (w.kids) kumpul(w.kids); });
+  proj.screens.forEach(s => kumpul(s.kids));
+  proj.hub = Array.from({ length: 60 }, () => {
+    const dari = ya(.2) ? satu(proj.io).id : satu(semua), ke = ya(.2) ? satu(proj.io).id : ya(.04) ? satu(proj.screens).id : ya(.03) ? 'hilang' : satu(semua), b = D.ujung(ke), a = D.ujung(dari);
+    const cocok = b ? D.aksiUntuk(b) : [];
+    return { id: uid(), dari, ke, ev: ya(.7) ? 'ubah' : satu(D.saatUntuk(a)), aksi: cocok.length && ya(.95) ? satu(cocok) : satu(Object.keys(D.AKSI)), op: satu(['', '', '>', '<', '=']),
+      amb: r(-5, 60), val: satu([-7, 1, 33, 2.5]), fmt: satu(['{}', 'Nilai {} °C', 'tetap', '', '"{}" \\ %d']), des: r(0, 3), sk: ya(.6) };
+  });
+  /* Textarea yang diisi hubungan saat mulai mengirim event "berubah". Bila event itu pindah layar,
+   * layar awalnya memang bukan layar pertama, padahal uji.c mengharapkannya. */
+  for (const h of proj.hub) { const t = D.ujung(h.ke); if (t?.t === 'ta' && t.w.e.ev === 'value') t.w.e.go = ''; }
 }
 
 /* ---------- jalankan ---------- */
@@ -185,7 +220,7 @@ try {
       t.kids.push(pan);
       for (const k of Object.keys(T)) {
         const w = mk(k);
-        w.s = { bg: '#112233', opa: 128, rad: 999, bw: 1, bc: '#ff0000', tc: '#00ff00', font: '12', al: 'right', ic: '#abcdef' };
+        w.s = { bg: '#112233', opa: 128, rad: 999, bw: 1, bc: '#ff0000', tc: '#00ff00', font: '12', al: 'right', ic: '#abcdef', bg2: '#445566', gd: 'hor', bo: 90, opv: 230, to: 200, ls: 1, sh: 12, shc: '#0000ff', sho: 99, shx: 3, shy: -2, shs: 2, ic2: '#fedcba', kn: '#123456', aw: 7, tr: '#334455', tro: 120, tk: 'riak', an: 'naik', and: 120, gl: 'apung', gt: 900, ni: 'isi', kt: 'ketik' };
         w.e = { ev: 'value', go: proj.screens[0].id, anim: 'fade' };
         (k === 'btn' ? pan.kids : t.kids).push(w);
         if (k === 'kb') w.p.ta = t.kids.find(x => x.type === 'ta').id;
@@ -209,11 +244,19 @@ console.log(`ui.c/ui.h (${mode}, LVGL v${ver}, ${proj.w}x${proj.h}) -> ${out}`);
 
 if (mode === 'acak') {
   /* Piksel buatan untuk tiap varian: _a tak tembus, _b tembus pandang. */
-  const d = Gambar.varian(proj).map(x => {
+  const d = [];
+  for (const x of Gambar.varian(proj)) d.push((() => {
+    if (x.grad) return Gambar.gambarGradasi(x);
+    if (x.kaca) return Gambar.gambarKaca(x, d.find(y => y.v === x.kaca.latar));
     const rgba = new Uint8ClampedArray(x.w * x.h * 4);
     for (let i = 0; i < rgba.length; i += 4) { rgba[i] = i * 7 >> 2; rgba[i + 1] = i / x.w; rgba[i + 2] = 255 - (i >> 5); rgba[i + 3] = x.nama === 'img_b' ? i >> 3 : 255; }
     return { v: x.v, w: x.w, h: x.h, rgba };
-  });
+  })());
   fs.writeFileSync(path.join(out, 'ui_gambar.c'), Gambar.kodeC(d, ver === '9'));
   fs.writeFileSync(path.join(out, 'gambar.bin'), Gambar.paket(d, ver === '9' ? 16 : 32));
+}
+else {
+  /* Gradasi tidak butuh berkas gambar, jadi bisa dibuat di sini. */
+  const d = Gambar.varian(proj).filter(x => x.grad).map(Gambar.gambarGradasi);
+  if (d.length) fs.writeFileSync(path.join(out, 'ui_gambar.c'), Gambar.kodeC(d, ver === '9'));
 }

@@ -32,7 +32,7 @@ macro_rules! firmware {
 
 type Bagian = (u32, &'static str, &'static [u8]);
 const FIRMWARE: &[(&str, [Bagian; 4])] = &[firmware!("esp32s3-800x480")];
-const PAPAN: &str = include_str!("../../../firmware/papan.json");
+const PAPAN: &str = include_str!("../../../aset/papan.json");
 
 #[derive(Default)]
 pub struct Sibuk(AtomicBool);
@@ -43,6 +43,8 @@ pub struct Papan {
     ver: String,
     w: u32,
     h: u32,
+    pin: Vec<u8>,
+    pin_masuk: Vec<u8>,
 }
 
 #[derive(Serialize)]
@@ -98,7 +100,7 @@ pub async fn daftar_board() -> Result<Daftar, String> {
 /// Desain dengan kepala 16 byte yang dibaca main_mesin.cpp.
 fn bungkus(desain: &[u8]) -> Vec<u8> {
     let mut b = Vec::with_capacity(desain.len() + 16);
-    b.extend(b"DSMD");
+    b.extend(b"BTRD");
     b.extend(1u32.to_le_bytes());
     b.extend((desain.len() as u32).to_le_bytes());
     b.extend(crc32fast::hash(desain).to_le_bytes());
@@ -126,7 +128,7 @@ fn periksa(papan: &Papan, desain: &str) -> Result<(), String> {
 /// Paket dari Gambar.paket() di aset/gambar.js, sudah lengkap dengan kepalanya.
 fn periksa_gambar(b: &[u8]) -> Result<(), String> {
     let u32_di = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
-    if b.len() < 32 || &b[..4] != b"DSMG" || u32_di(8) as usize != b.len() - 16 || u32_di(12) != crc32fast::hash(&b[16..]) {
+    if b.len() < 32 || &b[..4] != b"BTRG" || u32_di(8) as usize != b.len() - 16 || u32_di(12) != crc32fast::hash(&b[16..]) {
         return Err("Paket gambar rusak.".into());
     }
     if b.len() > MAKS_GAMBAR {
@@ -228,7 +230,7 @@ mod uji {
     #[test]
     fn kepala_desain() {
         let b = bungkus(b"123456789");
-        assert_eq!(&b[..12], b"DSMD\x01\0\0\0\x09\0\0\0");
+        assert_eq!(&b[..12], b"BTRD\x01\0\0\0\x09\0\0\0");
         assert_eq!(b[12..16], 0xCBF4_3926u32.to_le_bytes()); // nilai uji baku CRC-32
     }
 
@@ -242,7 +244,7 @@ mod uji {
     }
 
     fn paket_kosong() -> Vec<u8> {
-        let mut b = b"DSMG\x01\0\0\0\x10\0\0\0".to_vec();
+        let mut b = b"BTRG\x01\0\0\0\x10\0\0\0".to_vec();
         b.extend(crc32fast::hash(&[0; 16]).to_le_bytes());
         b.extend([0; 16]);
         b
@@ -254,7 +256,7 @@ mod uji {
         assert!(periksa_gambar(&b).is_ok());
         b[20] = 1;
         assert!(periksa_gambar(&b).is_err());
-        assert!(periksa_gambar(b"DSMG").is_err());
+        assert!(periksa_gambar(b"BTRG").is_err());
     }
 
     #[test]
@@ -270,15 +272,15 @@ mod uji {
         }
     }
 
-    /// Menulis ke board sungguhan: DSM_PORT=COM8 DSM_DESAIN=desain.json cargo test -- --ignored
+    /// Menulis ke board sungguhan: UJI_PORT=COM8 UJI_DESAIN=desain.json cargo test -- --ignored
     #[test]
     #[ignore]
     fn unggah_ke_board() {
-        let desain = std::fs::read_to_string(std::env::var("DSM_DESAIN").unwrap()).unwrap();
+        let desain = std::fs::read_to_string(std::env::var("UJI_DESAIN").unwrap()).unwrap();
         let kanal = Channel::new(|b| {
             println!("{b:?}");
             Ok(())
         });
-        tulis("esp32s3-800x480", &std::env::var("DSM_PORT").unwrap(), &desain, &paket_kosong(), &kanal).unwrap();
+        tulis("esp32s3-800x480", &std::env::var("UJI_PORT").unwrap(), &desain, &paket_kosong(), &kanal).unwrap();
     }
 }

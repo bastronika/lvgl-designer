@@ -116,9 +116,27 @@ void sentuh_baca()
 }
 
 /* ---------- backlight ---------- */
+static uint32_t terang = TERANG_AWAL;
+static bool backlight_siap;
+
 void backlight_nyalakan()
 {
     ledcSetup(0, 300, 8);
     ledcAttachPin(PIN_BACKLIGHT, 0);
-    ledcWrite(0, TERANG_AWAL);
+    ledcWrite(0, terang);
+    backlight_siap = true;
+}
+
+/* ---------- dipakai ui_io.cpp ---------- */
+extern "C" void ui_backlight(float persen)
+{
+    terang = (uint32_t)(persen * 255 / 100 + 0.5f);
+    if (backlight_siap) ledcWrite(0, terang);
+}
+
+/* Sama dengan "pin" dan "pin_masuk" di aset/papan.json. Pin lain dipakai layar,
+ * sentuh, flash, PSRAM, atau USB serial. */
+extern "C" bool ui_io_pin_boleh(int pin, bool keluaran)
+{
+    return (pin >= 10 && pin <= 13) || pin == 17 || pin == 18 || (pin == 0 && !keluaran);
 }

@@ -3,18 +3,29 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>DSM LVGL Designer · Simulator</title>
+<title>Bastronika LVGL Designer · Simulator</title>
 <style>
-:root{color-scheme:dark;--bg:#070a12;--mut:#97a0b5;--red:#ffb0a6}
+:root{color-scheme:dark;--bg:#0a100e;--mut:#97aaa2;--red:#ffb0a6}
 html,body{height:100%;margin:0}
 body{background:var(--bg);display:grid;place-items:center;font:14px/1.4 system-ui,sans-serif;color:var(--mut);overflow:hidden}
-#canvas{display:block;width:var(--cw,auto)!important;height:var(--ch,auto)!important;image-rendering:pixelated;touch-action:none;outline:none;box-shadow:0 0 0 1px #33427f}
+#canvas{display:block;width:var(--cw,auto)!important;height:var(--ch,auto)!important;image-rendering:pixelated;touch-action:none;outline:none;box-shadow:0 0 0 1px #2c4a40}
 #st{position:fixed;inset:0;display:grid;place-items:center;pointer-events:none}
 #st.galat{color:var(--red)}
+body{grid-template-rows:minmax(0,1fr) auto}
+#io{width:100%;max-height:40vh;overflow:auto;box-sizing:border-box;display:flex;flex-wrap:wrap;gap:6px;padding:8px;background:#101a17;border-top:1px solid #263731}
+#io:empty{display:none}
+#io .k{display:flex;align-items:center;gap:8px;border:1px solid #263731;border-left:3px solid #f0a25c;border-radius:6px;padding:5px 10px;font-size:13px;color:#edf3f0;min-height:28px}
+#io .k.m{border-left-color:#46c79b}
+#io .k span{color:#97aaa2;font-variant-numeric:tabular-nums}
+#io .k i{width:10px;height:10px;border-radius:50%;background:#35504a}#io .k i.on{background:#f0a25c;box-shadow:0 0 8px #f0a25c}
+#io input[type=range]{width:110px;accent-color:#46c79b}
+#io button{font:inherit;color:inherit;background:#16231f;border:1px solid #35504a;border-radius:5px;padding:3px 10px;cursor:pointer;touch-action:none;user-select:none}
+#io button[aria-pressed=true]{background:#46c79b;color:#03261a}
 </style>
 </head>
 <body>
 <canvas id="canvas" tabindex="-1"></canvas>
+<div id="io" aria-label="Hardware tiruan"></div>
 <div id="st">Memuat LVGL…</div>
 <script src="../../aset/gambar.js"></script>
 <script>
@@ -30,6 +41,8 @@ function proyek() {
     return p;
   } catch (e) { return null; }
 }
+/* Dipakai designer: layar ke-i sebagai data URL PNG. */
+window.potret = function (i) { return Module._sim_potret(i) ? Module.canvas.toDataURL('image/png') : ''; };
 function salin(b) { var a = Module._malloc(b.length); Module.HEAPU8.set(b, a); return a; }
 var urutan = 0;
 function tampil(p) {
@@ -37,9 +50,46 @@ function tampil(p) {
   Gambar.piksel(p).catch(function (e) { console.warn(e); return []; }).then(function (d) {
     if (ke !== urutan) return;  /* sudah ada perubahan yang lebih baru */
     var q = Object.assign({}, p); delete q.img;
-    var b = Gambar.paket(d, 32), j = salin(new TextEncoder().encode(JSON.stringify(q) + '\0'));
-    var g = Module.ccall('dsm_muat', 'string', ['number', 'number', 'number'], [j, salin(b), b.length]);
-    if (g) galat('Desain tidak bisa ditampilkan: ' + g); else { st.remove(); pas(); }
+    var b = Gambar.paket(d, 32), j;
+    pasangIo(p);
+    j = salin(new TextEncoder().encode(JSON.stringify(q) + '\0'));
+    var g = Module.ccall('sim_muat', 'string', ['number', 'number', 'number'], [j, salin(b), b.length]);
+    if (g) galat('Desain tidak bisa ditampilkan: ' + g); else { ioTampil.forEach(function (o) { if (o.awal) o.awal(); }); st.remove(); pas(); }
+  });
+}
+/* Hardware tiruan: masukan digerakkan di sini, keluaran ditampilkan nilainya. */
+var ioNilai = {}, ioTampil = [];
+function angka(v) { return String(Math.round(v * 100) / 100); }
+window.ioKeluar = function (i, v, t) {
+  var x = ioTampil[i]; if (!x) return;
+  x.teks.textContent = t !== null ? t : x.t === 'out' ? (v ? 'nyala' : 'mati') : angka(v) + (x.t === 'servo' ? '°' : x.t === 'ser' ? '' : '%');
+  if (x.titik) x.titik.className = v ? 'on' : '';
+};
+function el(n, induk, isi) { var e = document.createElement(n); if (isi) e.textContent = isi; induk.append(e); return e; }
+function pasangIo(p) {
+  var kotak = document.getElementById('io'); kotak.textContent = '';
+  ioTampil = (p.io || []).map(function (x, i) {
+    var masuk = x.t === 'in' || x.t === 'adc' || x.t === 'ser', k = el('div', kotak), o = { t: x.t };
+    k.className = 'k' + (masuk ? ' m' : ''); el('b', k, x.name);
+    function kirim(v) { ioNilai[x.id] = v; Module._sim_masuk(i, v); }
+    if (x.t === 'in') {
+      var tahan = el('button', k, 'Tekan'), kunci = el('button', k, 'Kunci');
+      var ubah = function (v) { kunci.setAttribute('aria-pressed', !!v); kirim(v ? 1 : 0); };
+      tahan.onpointerdown = function (e) { tahan.setPointerCapture(e.pointerId); ubah(1); };
+      tahan.onpointerup = tahan.onpointercancel = function () { ubah(0); };
+      kunci.onclick = function () { ubah(!ioNilai[x.id]); };
+      kunci.setAttribute('aria-pressed', !!ioNilai[x.id]);
+      o.awal = function () { kirim(ioNilai[x.id] || 0); };
+    } else if (masuk) {
+      var a = Math.min(x.min, x.max), b = Math.max(x.min, x.max), g = el('input', k), t = el('span', k);
+      g.type = 'range'; g.min = a; g.max = b; g.step = (b - a) / 200 || 1; g.setAttribute('aria-label', x.name);
+      g.value = x.id in ioNilai ? ioNilai[x.id] : a; t.textContent = angka(+g.value);
+      g.oninput = function () { t.textContent = angka(+g.value); kirim(+g.value); };
+      if (x.t === 'adc' || x.id in ioNilai) o.awal = function () { kirim(+g.value); };
+      o.teks = t;
+    }
+    if (!masuk) { if (x.t === 'out') o.titik = el('i', k); o.teks = el('span', k); }
+    return o;
   });
 }
 /* Ikut berubah saat desain diedit di tab lain. */
@@ -63,14 +113,15 @@ var Module = {
     var p = proyek();
     if (!p) { galat('Tidak ada desain. Buka simulator dari designer.'); return; }
     ukuran = p.w + 'x' + p.h;
-    Module.ccall('dsm_mulai', null, ['number', 'number'], [p.w, p.h]);
+    if (location.hash === '#potret') Module._sim_diam();
+    Module.ccall('sim_mulai', null, ['number', 'number'], [p.w, p.h]);
     tampil(p);
   },
   onAbort: function (e) { st.className = 'galat'; st.textContent = 'Simulator berhenti: ' + e; }
 };
 /* Skala kanvas mengikuti jendela; SDL memetakan ulang koordinat sentuh. */
 function pas() {
-  var c = Module.canvas, k = Math.min(innerWidth / c.width, innerHeight / c.height);
+  var c = Module.canvas, k = Math.min(innerWidth / c.width, (innerHeight - document.getElementById('io').offsetHeight) / c.height);
   if (k >= 2) k = Math.floor(k);  /* mulai 2x: kelipatan bulat agar piksel tetap kotak rata */
   document.documentElement.style.setProperty('--cw', Math.floor(c.width * k) + 'px');
   document.documentElement.style.setProperty('--ch', Math.floor(c.height * k) + 'px');

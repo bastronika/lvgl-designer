@@ -33,7 +33,7 @@ def firmware():
     from server import PIO
     if not PIO:
         raise SystemExit("PlatformIO tidak ditemukan")
-    for papan in json.loads((AKAR / "firmware" / "papan.json").read_text(encoding="utf-8")):
+    for papan in json.loads((AKAR / "aset" / "papan.json").read_text(encoding="utf-8")):
         proyek = AKAR / "firmware" / papan
         subprocess.run([PIO, "run", "-s", "-d", str(proyek), "-e", "mesin"], check=True)
         # esptool memakai pustaka dari Python milik PlatformIO.

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod berkas;
+mod mcp;
 mod papan;
 
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
@@ -14,7 +15,7 @@ async fn buka_simulator(app: tauri::AppHandle, ver: String) -> Result<(), String
     }
     let v = if ver == "8" { "8" } else { "9" };
     WebviewWindowBuilder::new(&app, "simulator", WebviewUrl::App(format!("mesin/{v}/index.html").into()))
-        .title("DSM LVGL Designer · Simulator")
+        .title("Bastronika LVGL Designer · Simulator")
         .inner_size(840.0, 520.0)
         .build()
         .map(|_| ())
@@ -22,11 +23,16 @@ async fn buka_simulator(app: tauri::AppHandle, ver: String) -> Result<(), String
 }
 
 fn main() {
+    // Dijalankan Claude Code sebagai server MCP: tanpa jendela, lihat mcp.rs.
+    if std::env::args().nth(1).as_deref() == Some("mcp") {
+        return mcp::server();
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(berkas::Terbuka::default())
         .manage(papan::Sibuk::default())
+        .manage(mcp::Jembatan::default())
         .invoke_handler(tauri::generate_handler![
             buka_simulator,
             berkas::buka_proyek,
@@ -35,7 +41,15 @@ fn main() {
             berkas::ekspor_kode,
             papan::daftar_board,
             papan::unggah,
+            mcp::mcp_siap,
+            mcp::mcp_atur,
+            mcp::mcp_jawab,
         ])
-        .run(tauri::generate_context!())
-        .expect("aplikasi gagal dijalankan");
+        .build(tauri::generate_context!())
+        .expect("aplikasi gagal dijalankan")
+        .run(|app, e| {
+            if let tauri::RunEvent::Exit = e {
+                mcp::matikan(app);
+            }
+        });
 }

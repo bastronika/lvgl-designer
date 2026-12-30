@@ -13,7 +13,7 @@ LIBSDL := $(firstword $(wildcard /usr/lib/$(ARCH)/libSDL2-2.0.so.0 /usr/lib/libS
 B      := build/v$(V)
 APP    := $(B)/$(MODE)
 
-CFLAGS := -O2 -g -DLV_CONF_INCLUDE_SIMPLE -D_REENTRANT -Iconf$(V) -I$(LVGL) -I$(SDLINC) -I$(SDLINC)/SDL2 -I$(SDLINC)/$(ARCH) -Wno-psabi
+CFLAGS := -O2 -g -DLV_CONF_INCLUDE_SIMPLE -D_REENTRANT -Iconf$(V) -I../aset -I$(LVGL) -I$(SDLINC) -I$(SDLINC)/SDL2 -I$(SDLINC)/$(ARCH) -Wno-psabi
 
 LVGL_SRC := $(shell find $(LVGL)/src -name '*.c')
 LVGL_OBJ := $(patsubst $(LVGL)/%.c,$(B)/lvgl/%.o,$(LVGL_SRC))
@@ -41,8 +41,8 @@ $(APP)/ui.h: $(APP)/ui.c
 $(APP)/ui.o: $(APP)/ui.c $(APP)/ui.h conf$(V)/lv_conf.h
 	$(CC) $(CFLAGS) -Wall -Wextra -Werror -c $< -o $@
 
-$(APP)/sim: $(APP)/ui.o main.c port_sdl_v8.c port_sdl_v9.c gambar.c gambar_pengganti.h port_sdl.h $(B)/liblvgl.a
-	$(CC) $(CFLAGS) -Wall $(UJI) -I$(APP) main.c port_sdl_v8.c port_sdl_v9.c gambar.c $(APP)/ui.o \
+$(APP)/sim: $(APP)/ui.o main.c port_sdl_v8.c port_sdl_v9.c gambar.c ../aset/ui_hubungan.c ../aset/ui_efek.c gambar_pengganti.h port_sdl.h $(B)/liblvgl.a
+	$(CC) $(CFLAGS) -Wall $(UJI) -I$(APP) main.c port_sdl_v8.c port_sdl_v9.c gambar.c ../aset/ui_hubungan.c ../aset/ui_efek.c $(APP)/ui.o \
 		$(B)/liblvgl.a $(LIBSDL) -lm -o $@
 
 # ---------- WebAssembly (Emscripten) ----------

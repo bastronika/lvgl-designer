@@ -7,7 +7,7 @@ use serde::Serialize;
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
-const MAKS_PROYEK: u64 = 16 << 20;
+pub const MAKS_PROYEK: u64 = 16 << 20;
 
 #[derive(Default)]
 pub struct Terbuka(Mutex<Option<PathBuf>>);
@@ -18,13 +18,13 @@ pub struct Isi {
     isi: String,
 }
 
-fn nama(p: &Path) -> String {
+pub fn nama(p: &Path) -> String {
     p.file_name().unwrap_or_default().to_string_lossy().into_owned()
 }
 
 /// Tulis ke berkas sementara lalu ganti namanya, supaya proyek lama tidak
 /// rusak bila penulisan terputus.
-fn tulis(p: &Path, isi: &str) -> io::Result<()> {
+pub fn tulis(p: &Path, isi: &str) -> io::Result<()> {
     let mut sementara = p.as_os_str().to_owned();
     sementara.push(".tmp");
     fs::write(&sementara, isi)?;
@@ -69,13 +69,16 @@ pub async fn simpan_proyek(app: AppHandle, terbuka: State<'_, Terbuka>, isi: Str
     Ok(Some(n))
 }
 
+pub const BERKAS_KODE: [&str; 8] = ["ui.c", "ui.h", "ui_gambar.c", "ui_hubungan.c", "ui_hubungan.h", "ui_io.cpp", "ui_efek.c", "ui_efek.h"];
+
 #[tauri::command]
-pub async fn ekspor_kode(app: AppHandle, c: String, h: String, gambar: Option<String>) -> Result<Option<String>, String> {
+pub async fn ekspor_kode(app: AppHandle, berkas: Vec<(String, String)>) -> Result<Option<String>, String> {
+    if let Some((n, _)) = berkas.iter().find(|b| !BERKAS_KODE.contains(&b.0.as_str())) {
+        return Err(format!("nama berkas tidak dikenal: {n}"));
+    }
     let Some(d) = app.dialog().file().blocking_pick_folder() else { return Ok(None) };
     let d = d.into_path().map_err(|e| e.to_string())?;
-    let mut berkas = vec![("ui.c", c), ("ui.h", h)];
-    berkas.extend(gambar.map(|g| ("ui_gambar.c", g)));
-    let ada: Vec<_> = berkas.iter().map(|b| b.0).filter(|n| d.join(n).exists()).collect();
+    let ada: Vec<_> = berkas.iter().map(|b| b.0.as_str()).filter(|n| d.join(n).exists()).collect();
     if !ada.is_empty() {
         let ya = app
             .dialog()
@@ -99,7 +102,7 @@ mod uji {
 
     #[test]
     fn tulis_menimpa_tanpa_sisa() {
-        let d = std::env::temp_dir().join(format!("dsm-uji-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("bastronika-uji-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
         let p = d.join("a.json");
         tulis(&p, "satu").unwrap();

@@ -1,4 +1,6 @@
-# DSM LVGL Designer
+<img src="aset/logo.svg" width="72" alt="Logo Bastronika">
+
+# Bastronika LVGL Designer
 
 Perancang antarmuka LVGL dalam satu berkas: `index.html`. Buka di peramban,
 seret widget ke layar, lalu ambil `ui.c` / `ui.h` dari tab **Kode C**
@@ -37,6 +39,68 @@ Jalankan `aplikasi/siapkan.py` lagi setiap kali `index.html`, `mesin/`, atau
 Di Linux pengguna perlu izin port serial: `sudo usermod -aG dialout $USER`,
 lalu masuk ulang. Installer belum ditandatangani, jadi Windows dan macOS akan
 menampilkan peringatan.
+
+## Dipakai dari Claude Code (MCP)
+
+Aplikasi desktop sekaligus menjadi server MCP. Tekan **Claude Code** di kanan
+bawah kanvas, centang izinnya, lalu jalankan perintah yang ditampilkan, misalnya:
+
+```bash
+claude mcp add --scope user lvgl-designer "<lokasi aplikasi>" mcp
+```
+
+Claude lalu bisa membaca dan mengubah desain yang sedang terbuka, melihat
+hasilnya sebagai gambar dari LVGL asli, menyimpan kode C dan proyek, dan
+mengunggah ke board. Tiap perubahan tampil di kanvas dan bisa dibatalkan dengan
+Ctrl+Z. Aplikasi dibuka otomatis bila belum berjalan.
+
+Aksesnya mati sampai diizinkan. Sambungannya hanya lewat 127.0.0.1 dan memakai
+token acak yang berganti setiap aplikasi dibuka. Kodenya di
+`aplikasi/src-tauri/src/mcp.rs`; uji dengan `node aplikasi/uji_mcp.mjs` setelah
+`cargo tauri build`.
+
+## Hubungan dan hardware
+
+Tiap hubungan berbunyi "saat *sumber* berubah, lakukan *aksi* pada *tujuan*".
+Sumber dan tujuannya boleh widget, hardware, atau layar, dan perubahan
+diteruskan berantai. Atur di panel *Properti* (dari widget) atau *Hardware*
+(dari pin). Hardware yang tersedia: output digital, PWM, servo, kecerahan layar,
+input digital, input analog, dan data serial.
+
+Data serial memakai baris `nama=nilai` lewat USB, 115200 baud, dua arah:
+mengirim `suhu=25.5` mengisi data bernama `suhu`.
+
+Simulator menampilkan hardware tiruan di bawah layar. Untuk proyek sendiri,
+*Simpan kode* menyertakan `ui_hubungan.c/.h` (tanpa ketergantungan chip) dan
+`ui_io.cpp` (Arduino ESP32); panggil `ui_io_baca()` terus dari `loop()`.
+Pin yang bebas di tiap board dicatat di `aset/papan.json`.
+
+## Gaya modern
+
+Panel *Properti* menyediakan gradasi, opasitas, bayangan dan cahaya berwarna,
+border tembus pandang, warna knob dan jalur, tebal busur, dan efek tekan. *Tema
+desain* (tanpa widget terpilih) memasang satu gaya ke semua layar; *Gaya siap
+pakai* memasangnya ke satu widget.
+
+*Kaca buram* berlaku untuk Panel dan Button yang langsung berada di layar
+bergambar latar. Hasil buramnya dihitung oleh designer dan disimpan sebagai
+gambar (3 byte per piksel), jadi board tidak menghitung apa pun. Karena itu yang
+terlihat buram hanya gambar latar, bukan widget lain di belakangnya.
+
+Di panel RGB565, gradasi latar layar di-dither supaya halus; gradasi di dalam
+widget digambar LVGL langsung dan bisa sedikit bertingkat pada bidang besar.
+
+## Animasi dan gimmick
+
+Kelompok *Animasi dan gimmick* di panel *Properti* berisi animasi masuk, gerakan
+terus-menerus, nilai yang mengisi, teks yang mengetik, dan efek tekan. Partikel
+latar (salju, bintang, gelembung) dan animasi masuk beruntun diatur dari
+properti layar. Kanvas menampilkan keadaan akhirnya; tekan *Jalankan* untuk
+melihat gerakannya.
+
+Semuanya dijalankan `ui_efek.c/.h`, yang ikut tersimpan lewat *Simpan kode* dan
+tidak memerlukan panggilan apa pun dari `loop()`. Gerakan berhenti selama
+layarnya tidak tampil.
 
 ## Latar dan gambar
 
@@ -104,7 +168,7 @@ USB. Bagian yang sudah sama di board dilewati, jadi setelah upload pertama
 hanya desainnya yang ditulis. Firmware lama di board ditimpa. Firmware dibangun
 dengan PlatformIO pada upload pertama atau setelah sumbernya berubah.
 
-Board yang didukung ada di `firmware/papan.json`:
+Board yang didukung ada di `aset/papan.json`:
 
 | Board | LVGL | Ukuran desain |
 | --- | --- | --- |

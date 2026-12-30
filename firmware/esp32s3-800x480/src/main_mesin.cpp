@@ -6,13 +6,14 @@
 #include <lvgl.h>
 #include "mesin.h"
 #include "panel.h"
+#include "ui_hubungan.h"
 
 SET_LOOP_TASK_STACK_SIZE(24 * 1024); /* setup() ikut memakai tumpukan ini; mesin membaca JSON secara rekursif */
 
 static uint32_t detak() { return millis(); }
 
-/* Kepala 16 byte: tanda, versi, panjang, crc32; lalu isi. Desain: "DSMD" + JSON.
- * Gambar: "DSMG" + isi dari Gambar.paket() di aset/gambar.js. */
+/* Kepala 16 byte: tanda, versi, panjang, crc32; lalu isi. Desain: "BTRD" + JSON.
+ * Gambar: "BTRG" + isi dari Gambar.paket() di aset/gambar.js. */
 struct kepala_t { char tanda[4]; uint32_t versi, panjang, crc; };
 
 /* Baca kepala + isi ke PSRAM, ditutup nol. NULL bila gagal; sebabnya di *galat. */
@@ -47,9 +48,9 @@ static const char *muat_desain()
 {
     const char *galat, *galat_gambar;
     uint32_t n = 0, ng = 0;
-    uint8_t *d = baca_partisi("desain", "DSMD", &n, &galat);
+    uint8_t *d = baca_partisi("desain", "BTRD", &n, &galat);
     if (!d) return galat;
-    uint8_t *g = baca_partisi("gambar", "DSMG", &ng, &galat_gambar);
+    uint8_t *g = baca_partisi("gambar", "BTRG", &ng, &galat_gambar);
     if (!g) Serial.printf("Gambar tidak dimuat: %s\n", galat_gambar);
     galat = mesin_muat((const char *)d + sizeof(kepala_t), g, ng);
     free(d);
@@ -62,7 +63,7 @@ void setup()
 {
     Serial.begin(115200);
     delay(200);
-    Serial.printf("\nDSM LVGL Designer - LVGL %d.%d.%d\n",
+    Serial.printf("\nBastronika LVGL Designer - LVGL %d.%d.%d\n",
                   LVGL_VERSION_MAJOR, LVGL_VERSION_MINOR, LVGL_VERSION_PATCH);
     lv_init();
     lv_tick_set_cb(detak);
@@ -74,7 +75,7 @@ void setup()
     const char *galat = muat_desain();
     if (galat) {
         lv_obj_t *l = lv_label_create(lv_screen_active());
-        lv_label_set_text_fmt(l, "DSM LVGL Designer\n\n%s", galat);
+        lv_label_set_text_fmt(l, "Bastronika LVGL Designer\n\n%s", galat);
         lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_center(l);
     }
@@ -93,6 +94,7 @@ void loop()
         terakhir = millis();
         sentuh_baca();
     }
+    ui_io_baca();
     lv_timer_handler();
     delay(2);
 }

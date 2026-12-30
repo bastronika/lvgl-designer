@@ -6,6 +6,8 @@
 #include "lvgl.h"
 #include "ui.h"
 #include "mesin.h"
+#include "ui_hubungan.h"
+#include "ui_efek.h"
 #if LVGL_VERSION_MAJOR >= 9
 #define kirim(o, k) lv_obj_send_event(o, k, indev)
 #define lv_btn_class lv_button_class
@@ -68,6 +70,150 @@ static int indeks(int c)
 }
 
 static int gagal, n_event, n_pindah;
+
+/* Catatan tulisan ke hardware: [0] mesin, [1] ui.c. */
+static char catat[2][200000];
+static size_t n_catat[2];
+static void tulis(int c, int i, double v, const char * t)
+{
+    n_catat[c] += snprintf(catat[c] + n_catat[c], sizeof(catat[c]) - n_catat[c], "%d=%g%s;", i, v, t ? t : "");
+    if(n_catat[c] > sizeof(catat[c]) - 300) n_catat[c] = 0;
+}
+void ui_io_tulis(int i, const ui_io_t * io, double v, const char * t) { (void)io; tulis(0, i, v, t); }
+void ui_io_tulis_c(int i, const ui_io_t * io, double v, const char * t) { (void)io; tulis(1, i, v, t); }
+void ui_hub_masuk_c(int i, double v);
+
+static int samakan(const char * apa)
+{
+    static lv_obj_t ** const L[] = LAYAR_C;
+    if(strcmp(catat[0], catat[1])) { printf("  %s: tulisan hardware beda\n   mesin %.200s\n   ui.c  %.200s\n", apa, catat[0], catat[1]); gagal++; return 0; }
+    n_catat[0] = n_catat[1] = 0; catat[0][0] = catat[1][0] = 0;
+    for(int i = 0; i < N_LAYAR; i++) {
+        gambar_layar(*L[i]); memcpy(a, fb, sizeof(fb));
+        gambar_layar(mesin_layar(i));
+        for(int k = 0; k < LEBAR * TINGGI; k++) if((a[k] ^ fb[k]) & 0xffffff) { printf("  %s: layar %d beda di (%d,%d)\n", apa, i, k % LEBAR, k / LEBAR); gagal++; return 0; }
+    }
+    return 1;
+}
+
+/* Gerakkan tiap widget bernilai di kedua sisi dengan cara yang sama. */
+static int n_gerak;
+static void gerak(lv_obj_t * x, lv_obj_t * y, int v)
+{
+    lv_obj_t * o[2] = {y, x};
+    int kena = 1;
+    for(int c = 0; c < 2; c++) {
+        lv_obj_t * p = o[c];
+        if(lv_obj_check_type(p, &lv_slider_class)) lv_slider_set_value(p, v, LV_ANIM_OFF);
+        else if(lv_obj_check_type(p, &lv_arc_class)) lv_arc_set_value(p, v);
+        else if(lv_obj_check_type(p, &lv_dropdown_class)) lv_dropdown_set_selected(p, v % 3);
+        else if(lv_obj_check_type(p, &lv_roller_class)) lv_roller_set_selected(p, v % 3, LV_ANIM_OFF);
+        else if(lv_obj_check_type(p, &lv_switch_class) || lv_obj_check_type(p, &lv_checkbox_class)) {
+            if(v & 1) lv_obj_add_state(p, LV_STATE_CHECKED); else lv_obj_clear_state(p, LV_STATE_CHECKED); }
+        else { kena = 0; break; }
+        kirim(p, LV_EVENT_VALUE_CHANGED);
+    }
+    if(kena) n_gerak++;
+    for(uint32_t i = 0; i < lv_obj_get_child_cnt(x) && i < lv_obj_get_child_cnt(y); i++) gerak(lv_obj_get_child(x, i), lv_obj_get_child(y, i), v * 7 % 101);
+}
+
+static void tekan(lv_obj_t * o)
+{
+    lv_obj_add_state(o, LV_STATE_PRESSED);
+    for(uint32_t i = 0; i < lv_obj_get_child_cnt(o); i++) tekan(lv_obj_get_child(o, i));
+}
+
+/* Animasi: hasil pada waktu tertentu sudah diketahui. */
+extern bool ui_efek_diam_c;
+const ui_efek_t * ui_efek_ambil_c(int i);
+static void samakan_efek(void)
+{
+    for(int i = 0;; i++) {
+        const ui_efek_t * x = ui_efek_ambil(i), * y = ui_efek_ambil_c(i);
+        if(!x && !y) { printf("  %d animasi\n", i); return; }
+        if(!x || !y || x->masuk != y->masuk || x->gerak != y->gerak || x->tekan != y->tekan || x->hias != y->hias || x->isi != y->isi || x->tunda != y->tunda
+           || x->tempo != y->tempo || x->jumlah != y->jumlah || x->warna != y->warna) { printf("  animasi %d beda\n", i); gagal++; return; }
+    }
+}
+#define OPA(i) lv_obj_get_style_opa(lv_obj_get_child(mesin_layar(0), i), LV_PART_MAIN)
+#define GY(i) lv_obj_get_style_translate_y(lv_obj_get_child(mesin_layar(0), i), LV_PART_MAIN)
+#define ANAK(i) lv_obj_get_child(mesin_layar(0), i)
+static void pasti(bool ya, const char * apa) { if(!ya) { printf("  animasi: %s\n", apa); gagal++; } }
+static void uji_efek(void)
+{
+#define E(t, p, s) "{\"type\":\"" t "\",\"id\":\"\",\"w\":80,\"h\":20,\"p\":{" p "},\"s\":{" s "}}"
+    static const char J[] = "{\"w\":480,\"h\":320,\"screens\":[{\"id\":\"s1\",\"kids\":["
+        E("obj", "\"pad\":0", "\"an\":\"naik\",\"and\":200,\"opv\":200") "," E("bar", "\"val\":80,\"min\":0,\"max\":100", "\"ni\":\"isi\"") ","
+        E("label", "\"text\":\"26\302\260C ok\"", "\"kt\":\"ketik\"") "," E("btn", "\"text\":\"x\"", "\"tk\":\"riak\",\"gl\":\"apung\",\"gt\":1000") ","
+        E("slider", "\"val\":50,\"min\":0,\"max\":100", "\"ni\":\"isi\"") "," E("btn", "\"text\":\"y\"", "\"tk\":\"getar\",\"gl\":\"denyut\"")
+        "," E("kb", "", "") "]},{\"id\":\"s2\",\"gim\":\"salju\",\"gimn\":20,\"kids\":[]}]}";
+    ui_efek_diam = false;
+    const char * g = mesin_muat(J, NULL, 0);
+    if(g) { printf("  animasi ditolak: %s\n", g); gagal++; return; }
+    pasti(OPA(0) == 0 && GY(0) == 40 && lv_bar_get_value(ANAK(1)) == 0 && !lv_label_get_text(ANAK(2))[0], "keadaan awal");
+    lv_obj_update_layout(mesin_layar(0)); pasti(lv_obj_get_x(ANAK(6)) == 0 && lv_obj_get_y(ANAK(6)) == 0, "keyboard di posisi yang diminta");
+    maju(160); pasti(OPA(0) == 0, "tunda dihormati");
+    maju(240); pasti(OPA(0) > 0 && OPA(0) < 200 && lv_bar_get_value(ANAK(1)) > 0 && lv_bar_get_value(ANAK(1)) < 80, "sedang berjalan");
+    lv_slider_set_value(ANAK(4), 7, LV_ANIM_OFF);
+    int32_t a = GY(3); maju(260); pasti(GY(3) != a, "mengapung");
+    maju(1200);
+    pasti(OPA(0) == 200 && GY(0) == 0 && lv_bar_get_value(ANAK(1)) == 80 && !strcmp(lv_label_get_text(ANAK(2)), "26\302\260C ok"), "keadaan akhir");
+    pasti(lv_slider_get_value(ANAK(4)) == 7, "nilai yang diubah di tengah jalan tidak ditimpa");
+    kirim(ANAK(3), LV_EVENT_PRESSED); maju(100); pasti(lv_obj_get_style_outline_opa(ANAK(3), LV_PART_MAIN) > 0, "riak");
+    kirim(ANAK(5), LV_EVENT_CLICKED); maju(60); pasti(lv_obj_get_style_translate_x(ANAK(5), LV_PART_MAIN) != 0, "getar");
+    maju(600); pasti(lv_obj_get_style_outline_opa(ANAK(3), LV_PART_MAIN) == 0 && lv_obj_get_style_translate_x(ANAK(5), LV_PART_MAIN) == 0, "riak dan getar selesai");
+    lv_scr_load_anim(mesin_layar(1), LV_SCR_LOAD_ANIM_MOVE_LEFT, 300, 0, false); maju(500);
+    a = GY(3); maju(300); pasti(GY(3) == a && a == 0, "diam saat layar tidak tampil");
+    lv_obj_t * p = lv_obj_get_child(mesin_layar(1), 3); int32_t y = lv_obj_get_style_y(p, LV_PART_MAIN); maju(600);
+    pasti(lv_obj_get_child_cnt(mesin_layar(1)) == 20 && lv_obj_get_style_y(p, LV_PART_MAIN) != y, "salju bergerak");
+    lv_scr_load(mesin_layar(0)); pasti(OPA(0) == 0 && lv_bar_get_value(ANAK(1)) == 0, "diputar lagi saat dibuka");
+    maju(100); lv_scr_load(mesin_layar(1)); maju(60);
+    pasti(OPA(0) == 200 && lv_bar_get_value(ANAK(1)) == 80 && !strcmp(lv_label_get_text(ANAK(2)), "26\302\260C ok"), "tuntas saat ditinggal di tengah jalan");
+    for(int i = 0; i < 12; i++) { if(mesin_muat(J, NULL, 0)) gagal++; maju(i * 40); }
+    lv_obj_del(ANAK(3)); maju(300); /* widget dihapus kode lain saat animasinya berjalan */
+    if(mesin_muat(J, NULL, 0)) gagal++;
+    ui_efek_diam = true;
+}
+
+/* Perilaku hubungan dengan hasil yang sudah diketahui. */
+static lv_obj_t * W(int i) { return lv_obj_get_child(mesin_layar(0), i); }
+static void harus(bool ya, const char * apa) { if(!ya) { printf("  hubungan: %s\n", apa); gagal++; } }
+static void geser(int i, int v) { lv_slider_set_value(W(i), v, LV_ANIM_OFF); kirim(W(i), LV_EVENT_VALUE_CHANGED); }
+#define TEKS(i, t) (strcmp(lv_label_get_text(W(i)), t) == 0)
+static void uji_hubungan(void)
+{
+#define G(t, id, p) "{\"type\":\"" t "\",\"id\":\"" id "\",\"w\":80,\"h\":20,\"p\":{" p "}},"
+#define H(dari, ev, ke, aksi, lain) "{\"dari\":\"" dari "\",\"ev\":\"" ev "\",\"ke\":\"" ke "\",\"aksi\":\"" aksi "\"" lain "},"
+    static const char J[] = "{\"w\":480,\"h\":320,\"screens\":[{\"id\":\"s1\",\"kids\":["
+        G("slider", "a", "\"val\":40,\"min\":0,\"max\":100") G("slider", "b", "\"val\":0,\"min\":0,\"max\":200") G("label", "c", "\"text\":\"x\"")
+        G("btn", "d", "\"text\":\"d\"") G("led", "e", "\"color\":\"#ff0000\",\"on\":false") G("label", "f", "\"text\":\"\"") G("btn", "g", "\"text\":\"g\"")
+        "{\"type\":\"obj\",\"id\":\"z\",\"w\":9,\"h\":9}]},{\"id\":\"s2\",\"kids\":[]}],"
+        "\"io\":[{\"id\":\"r\",\"name\":\"Relay\",\"t\":\"out\",\"pin\":10},{\"id\":\"p\",\"name\":\"Kipas\",\"t\":\"pwm\",\"pin\":11},"
+        "{\"id\":\"n\",\"name\":\"suhu\",\"t\":\"adc\",\"pin\":12,\"min\":0,\"max\":50},{\"id\":\"t\",\"name\":\"Tombol\",\"t\":\"in\",\"pin\":13}],\"hub\":["
+        H("a", "ubah", "b", "nilai", ",\"sk\":true") H("b", "ubah", "a", "nilai", ",\"sk\":true") H("b", "ubah", "c", "teks", ",\"fmt\":\"B {}%\"") H("a", "ubah", "p", "nilai", ",\"sk\":true")
+        H("d", "klik", "r", "tukar", "") H("r", "ubah", "e", "ikut", "") H("n", "ubah", "f", "teks", ",\"fmt\":\"{} C\",\"des\":1") H("n", "ubah", "r", "nyalakan", ",\"op\":\">\",\"amb\":30")
+        H("g", "klik", "a", "tambah", ",\"val\":-15") H("t", "tekan", "s2", "layar", "") H("n", "ubah", "z", "tampil", ",\"op\":\"<\",\"amb\":10")
+        "{\"dari\":\"a\",\"ev\":\"ubah\",\"ke\":\"hilang\",\"aksi\":\"nilai\"}]}";
+    n_catat[0] = 0; catat[0][0] = 0;
+    const char * g = mesin_muat(J, NULL, 0);
+    if(g) { printf("  hubungan ditolak: %s\n", g); gagal++; return; }
+    harus(lv_slider_get_value(W(1)) == 80 && TEKS(2, "B 80%"), "awal: slider b dan label mengikuti slider a");
+    harus(strstr(catat[0], "1=40;") != NULL, "awal: PWM 40%");
+    geser(0, 75); harus(lv_slider_get_value(W(1)) == 150 && TEKS(2, "B 150%"), "a ke b ke label");
+    geser(1, 20); harus(lv_slider_get_value(W(0)) == 10 && strstr(catat[0], "1=10;"), "b ke a ke PWM");
+    kirim(W(3), LV_EVENT_CLICKED); harus(lv_led_get_brightness(W(4)) > 127 && strstr(catat[0], "0=1;"), "klik menyalakan relay dan LED");
+    kirim(W(3), LV_EVENT_CLICKED); harus(lv_led_get_brightness(W(4)) < 128, "klik kedua mematikan");
+    ui_hub_masuk(2, 5); harus(TEKS(5, "5.0 C") && !lv_obj_has_flag(W(7), LV_OBJ_FLAG_HIDDEN), "analog 5");
+    ui_hub_masuk(2, 25.26); harus(TEKS(5, "25.3 C") && lv_obj_has_flag(W(7), LV_OBJ_FLAG_HIDDEN) && lv_led_get_brightness(W(4)) < 128, "analog 25,26");
+    ui_hub_masuk(2, 31); harus(lv_led_get_brightness(W(4)) > 127, "syarat >30 menyalakan relay");
+    kirim(W(3), LV_EVENT_CLICKED); ui_hub_masuk(2, 32); harus(lv_led_get_brightness(W(4)) < 128, "syarat yang tetap terpenuhi tidak menyala lagi");
+    ui_hub_masuk(2, 20); ui_hub_masuk(2, 40); harus(lv_led_get_brightness(W(4)) > 127, "syarat terpenuhi lagi");
+    ui_hub_masuk(2, -0.04); harus(TEKS(5, "0.0 C"), "nol negatif");
+    geser(0, 20); kirim(W(6), LV_EVENT_CLICKED); harus(lv_slider_get_value(W(0)) == 5, "tambah -15");
+    kirim(W(6), LV_EVENT_CLICKED); harus(lv_slider_get_value(W(0)) == 0, "tidak melewati batas bawah");
+    ui_hub_masuk(3, 0); harus(indeks(0) == 0, "tombol belum ditekan");
+    ui_hub_masuk(3, 1); harus(indeks(0) == 1, "tombol fisik membuka layar 2");
+}
 static void event(lv_obj_t * x, lv_obj_t * y, lv_obj_t * sx, lv_obj_t * sy)
 {
     if(lv_obj_get_child_cnt(x) != lv_obj_get_child_cnt(y)) { printf("  jumlah anak berbeda\n"); gagal++; return; }
@@ -95,9 +241,11 @@ int main(void)
     lv_init();
     siapkan();
     gambar_isi();
+    ui_efek_diam = ui_efek_diam_c = true; /* piksel dibandingkan dalam keadaan akhirnya */
     ui_init();
     const char * g = mesin_muat(JSON, PAKET, sizeof(PAKET));
     if(g) { printf("  mesin menolak: %s\n", g); return 1; }
+    samakan_efek();
     if(mesin_jumlah_layar() != N_LAYAR) { printf("  jumlah layar salah\n"); return 1; }
 
     for(int i = 0; i < N_LAYAR; i++) {
@@ -113,6 +261,20 @@ int main(void)
         if(!ragam) { printf("  layar %d kosong, uji tidak berarti\n", i); gagal++; }
     }
     for(int i = 0; i < N_LAYAR; i++) event(*L[i], mesin_layar(i), *L[i], mesin_layar(i));
+
+    if(samakan("setelah event")) {
+        for(int k = 0; k < 6; k++) {
+            for(int i = 0; i < N_LAYAR; i++) gerak(*L[i], mesin_layar(i), k * 37 % 100);
+            for(int i = 0; i < ui_hub_jumlah_io(); i++) { double v = (k * 13 + i * 5) % 40 - 3.5; if(k % 3 == 0) v = 0; ui_hub_masuk(i, v); ui_hub_masuk_c(i, v); }
+            maju(400);
+            if(!samakan("setelah digerakkan")) break;
+        }
+    }
+
+    /* Gaya saat ditekan. */
+    for(int i = 0; i < N_LAYAR; i++) { tekan(*L[i]); tekan(mesin_layar(i)); }
+    maju(400);
+    samakan("saat ditekan");
 
     /* Muat ulang saat animasi pindah layar masih berjalan, berkali-kali. */
     for(int i = 0; i < 20; i++) {
@@ -145,6 +307,8 @@ int main(void)
         if(mesin_muat(t, NULL, 0)) { printf("  %s tanpa properti ditolak\n", J[i]); gagal++; }
         lv_refr_now(NULL); maju(40);
     }
-    printf("  %d layar, %d event (%d pindah layar)\n", N_LAYAR, n_event, n_pindah);
+    uji_hubungan();
+    uji_efek();
+    printf("  %d layar, %d event (%d pindah layar), %d gerakan\n", N_LAYAR, n_event, n_pindah, n_gerak);
     return gagal ? 1 : 0;
 }

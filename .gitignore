@@ -1,0 +1,7 @@
+# sisa pengujian lama
+.shots/
+
+# simulator: sumber LVGL + header SDL2 (diunduh oleh sim/uji.sh), hasil build, tangkapan
+sim/lib/
+sim/build/
+sim/hasil/

@@ -1,40 +1,154 @@
 // Jalankan gen() dari index.html tanpa peramban, lalu tulis ui.c / ui.h.
 //
-//   node sim/gen.js <contoh|semua> <8|9> <folder-keluaran>
+//   node sim/gen.js contoh <8|9> <folder>   proyek contoh bawaan (Main, Settings)
+//   node sim/gen.js semua  <8|9> <folder>   contoh + layar "All" berisi setiap
+//                                           jenis widget, semua gaya dan event terisi
+//   node sim/gen.js json   -     <folder>   proyek JSON dari stdin (dipakai server);
+//                                           divalidasi ketat lebih dulu, versi dari proyek
 //
-// contoh = proyek contoh bawaan designer (2 layar: Main, Settings)
-// semua  = proyek contoh + layar "All" berisi setiap jenis widget dengan
-//          semua gaya dan event terisi, untuk menguji generator selengkapnya
+// Untuk mode json, setiap nilai yang disalin mentah ke kode C (warna, font,
+// perataan, animasi, posisi) diperiksa di sini. Server hanya menerima JSON
+// proyek, tidak pernah kode C, jadi validasi inilah pagar terhadap
+// penyusupan #include atau kode lain lewat isian proyek.
 const fs = require('fs');
 const path = require('path');
 
-const [mode, ver, out] = process.argv.slice(2);
-if (!['contoh', 'semua'].includes(mode) || !['8', '9'].includes(ver) || !out) {
-  console.error('pemakaian: node sim/gen.js <contoh|semua> <8|9> <folder-keluaran>');
+const [mode, verArg, out] = process.argv.slice(2);
+if (!['contoh', 'semua', 'json'].includes(mode) || !out || (mode !== 'json' && !['8', '9'].includes(verArg))) {
+  console.error('pemakaian: node sim/gen.js <contoh|semua> <8|9> <folder>  |  node sim/gen.js json - <folder> < proyek.json');
   process.exit(2);
 }
 
+/* ---------- ambil isi skrip designer ---------- */
 const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 let js = html.split('<script>').pop().split('</script>')[0];
 js = js.trim().replace(/^\{/, '').replace(/\}\s*$/, '');
 js = js.split('/* ---------- pointer interaction')[0];
 js = js.replace('const $=i=>document.getElementById(i);', 'const $=$override;');
+const D = new Function('document', '$override', js + `;return{T,EV,AN,S,gen,sample,mk,uid,
+  ambil:()=>proj,pasang:p=>{proj=p}};`)({}, () => ({ value: '10' }));
 
-const semua = `{
-  const t={id:uid(),name:'All',bg:'',kids:[]};proj.screens.push(t);
-  const pan=mk('obj');t.kids.push(pan);
-  for(const k of Object.keys(T)){
-    const w=mk(k);
-    w.s={bg:'#112233',opa:128,rad:999,bw:1,bc:'#ff0000',tc:'#00ff00',font:'12',al:'right',ic:'#abcdef'};
-    w.e={ev:'value',go:proj.screens[0].id,anim:'fade'};
-    (k==='btn'?pan.kids:t.kids).push(w);
-    if(k==='kb')w.p.ta=t.kids.find(x=>x.type==='ta').id;
+/* ---------- validasi proyek dari luar ---------- */
+class Galat extends Error {}
+const tolak = m => { throw new Galat(m); };
+const HEX = /^#[0-9a-fA-F]{6}$/;
+const FONT = new Set(D.S.find(x => x[0] === 'font')[2].map(x => x[0]));
+const RATA = new Set(D.S.find(x => x[0] === 'al')[2].map(x => x[0]));
+const EVS = new Set(D.EV.map(x => x[0]));
+const ANS = new Set(D.AN.map(x => x[0]));
+const TEKS_P = new Set(['text', 'ph', 'opts', 'src', 'pts', 'ta', 'ctype']);
+const BOOL_P = new Set(['auto', 'chk', 'scroll', 'on', 'one', 'hidden']);
+const ANGKA_P = new Set(['val', 'min', 'max', 'pad', 'sel']);
+
+function warna(v, apa) {
+  if (v === '' || v == null) return '';
+  if (typeof v !== 'string' || !HEX.test(v)) tolak(`${apa}: warna harus #RRGGBB`);
+  return v;
+}
+function bulat(v, min, max, apa) {
+  let n = Number(v);
+  if (v === '' || v == null || !Number.isFinite(n)) tolak(`${apa}: harus angka`);
+  n = Math.round(n);
+  if (n < min || n > max) tolak(`${apa}: harus ${min}..${max}`);
+  return n;
+}
+function angkaAtauKosong(v, apa) {
+  if (v === '' || v == null) return '';
+  const n = Number(v);
+  if (!Number.isFinite(n) || Math.abs(n) > 1e6) tolak(`${apa}: harus angka`);
+  return n;
+}
+function teks(v, maks, apa) {
+  if (v == null) return '';
+  if (typeof v !== 'string' && typeof v !== 'number') tolak(`${apa}: harus teks`);
+  v = String(v);
+  if (v.length > maks) tolak(`${apa}: terlalu panjang (maks ${maks})`);
+  return v;
+}
+
+function bersihkan(p) {
+  if (!p || typeof p !== 'object') tolak('proyek kosong');
+  const ver = String(p.ver);
+  if (!['8', '9'].includes(ver)) tolak('versi LVGL harus 8 atau 9');
+  const hasil = { ver, w: bulat(p.w, 16, 2048, 'lebar layar'), h: bulat(p.h, 16, 2048, 'tinggi layar'), screens: [] };
+  if (!Array.isArray(p.screens) || !p.screens.length || p.screens.length > 32) tolak('jumlah layar harus 1..32');
+  let jumlah = 0;
+  const widget = (w, kedalaman, apa0) => {
+    if (++jumlah > 1000) tolak('terlalu banyak widget (maks 1000)');
+    if (kedalaman > 16) tolak('panel bersarang terlalu dalam');
+    if (!w || typeof w !== 'object') tolak(`${apa0}: widget rusak`);
+    if (!Object.prototype.hasOwnProperty.call(D.T, w.type)) tolak(`${apa0}: jenis widget tidak dikenal`);
+    const apa = `widget ${teks(w.name, 64, apa0)}`;
+    const b = {
+      id: teks(w.id, 64, apa), type: w.type, name: teks(w.name, 64, apa) || 'w',
+      x: bulat(w.x, -4096, 4096, `${apa} x`), y: bulat(w.y, -4096, 4096, `${apa} y`),
+      w: bulat(w.w, 0, 4096, `${apa} lebar`), h: bulat(w.h, 0, 4096, `${apa} tinggi`),
+      p: {}, s: {}, e: { ev: 'none', go: '', anim: 'none' },
+    };
+    for (const [k, v] of Object.entries(w.p || {})) {
+      if (k === 'color') b.p.color = warna(v, `${apa} warna LED`) || '#ff3b30';
+      else if (TEKS_P.has(k)) b.p[k] = teks(v, 4000, `${apa} ${k}`);
+      else if (BOOL_P.has(k)) b.p[k] = !!v;
+      else if (ANGKA_P.has(k)) b.p[k] = angkaAtauKosong(v, `${apa} ${k}`);
+    }
+    const s = w.s || {};
+    for (const k of ['bg', 'bc', 'tc', 'ic']) if (s[k]) b.s[k] = warna(s[k], `${apa} ${k}`);
+    for (const k of ['opa', 'rad', 'bw']) if (s[k] !== undefined) b.s[k] = angkaAtauKosong(s[k], `${apa} ${k}`);
+    if (s.font) { if (!FONT.has(String(s.font))) tolak(`${apa}: ukuran font tidak tersedia`); b.s.font = String(s.font); }
+    if (s.al) { if (!RATA.has(s.al)) tolak(`${apa}: perataan tidak dikenal`); b.s.al = s.al; }
+    const e = w.e || {};
+    if (e.ev !== undefined) { if (!EVS.has(e.ev)) tolak(`${apa}: event tidak dikenal`); b.e.ev = e.ev; }
+    if (e.anim !== undefined) { if (!ANS.has(e.anim)) tolak(`${apa}: animasi tidak dikenal`); b.e.anim = e.anim; }
+    b.e.go = teks(e.go, 64, `${apa} tujuan`);
+    if (D.T[w.type].cont) {
+      if (w.kids != null && !Array.isArray(w.kids)) tolak(`${apa}: isi panel rusak`);
+      b.kids = (w.kids || []).map((k, i) => widget(k, kedalaman + 1, `${apa} anak ${i + 1}`));
+    }
+    return b;
+  };
+  p.screens.forEach((s, i) => {
+    if (!s || typeof s !== 'object' || !Array.isArray(s.kids)) tolak(`layar ${i + 1} rusak`);
+    hasil.screens.push({
+      id: teks(s.id, 64, `layar ${i + 1}`), name: teks(s.name, 64, `layar ${i + 1}`) || `Layar${i + 1}`,
+      bg: warna(s.bg, `layar ${i + 1} latar`), kids: s.kids.map((k, j) => widget(k, 0, `layar ${i + 1} widget ${j + 1}`)),
+    });
+  });
+  return hasil;
+}
+
+/* ---------- jalankan ---------- */
+let ver = verArg;
+try {
+  if (mode === 'json') {
+    const p = bersihkan(JSON.parse(fs.readFileSync(0, 'utf8')));
+    D.pasang(p);
+    ver = p.ver;
+  } else {
+    D.sample();
+    if (mode === 'semua') {
+      const { T, mk, uid } = D, proj = D.ambil();
+      const t = { id: uid(), name: 'All', bg: '', kids: [] };
+      proj.screens.push(t);
+      const pan = mk('obj');
+      t.kids.push(pan);
+      for (const k of Object.keys(T)) {
+        const w = mk(k);
+        w.s = { bg: '#112233', opa: 128, rad: 999, bw: 1, bc: '#ff0000', tc: '#00ff00', font: '12', al: 'right', ic: '#abcdef' };
+        w.e = { ev: 'value', go: proj.screens[0].id, anim: 'fade' };
+        (k === 'btn' ? pan.kids : t.kids).push(w);
+        if (k === 'kb') w.p.ta = t.kids.find(x => x.type === 'ta').id;
+      }
+    }
+    D.ambil().ver = ver;
   }
-}`;
+} catch (e) {
+  console.error(e instanceof Galat ? 'Proyek ditolak: ' + e.message : 'Proyek tidak bisa dibaca: ' + e.message);
+  process.exit(3);
+}
 
-const badan = js + `;sample();${mode === 'semua' ? semua : ''}proj.ver=${JSON.stringify(ver)};return gen();`;
-const hasil = new Function('document', '$override', badan)({}, () => ({ value: '10' }));
-
+const hasil = D.gen();
+const proj = D.ambil();
 fs.mkdirSync(out, { recursive: true });
 for (const f of ['ui.c', 'ui.h']) fs.writeFileSync(path.join(out, f), hasil[f]);
-console.log(`ui.c/ui.h (${mode}, LVGL v${ver}) -> ${out}`);
+fs.writeFileSync(path.join(out, 'layar.json'), JSON.stringify({ ver, w: proj.w, h: proj.h }));
+console.log(`ui.c/ui.h (${mode}, LVGL v${ver}, ${proj.w}x${proj.h}) -> ${out}`);

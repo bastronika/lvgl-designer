@@ -127,6 +127,12 @@ pre{margin:0;flex:1;overflow:auto;background:#060b20;border:1px solid var(--line
 dialog{background:var(--pan);color:var(--ink);border:1px solid var(--line);border-radius:12px;width:min(560px,92vw);padding:18px}
 dialog::backdrop{background:rgba(3,6,20,.7)}
 dialog h3{font:800 22px "Red Hat Display",sans-serif;margin:0 0 10px}
+dialog.run{width:min(1100px,96vw);height:min(780px,92vh);padding:14px;flex-direction:column;gap:10px}
+dialog.run[open]{display:flex}
+.run .row h3{margin:0 auto 0 0}
+#runIsi{flex:1;min-height:0;display:flex;flex-direction:column}
+#runIsi iframe{flex:1;width:100%;border:1px solid var(--line);border-radius:8px;background:var(--stage)}
+#runIsi pre{min-height:0}
 #toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--acc);color:#06213a;padding:10px 16px;border-radius:8px;font-weight:600;z-index:60;opacity:0;transition:opacity .2s;pointer-events:none}
 #toast.on{opacity:1}
 @media (max-width:1100px){.app{grid-template-columns:220px minmax(0,1fr) 320px}}
@@ -167,6 +173,9 @@ dialog h3{font:800 22px "Red Hat Display",sans-serif;margin:0 0 10px}
     <button class="btn" id="redo" title="Redo (Ctrl+Y)">Redo</button>
     <button class="btn" id="new" title="Proyek kosong (bisa di-undo)">Baru</button>
     <button class="btn" id="imp" title="Muat proyek JSON">Muat</button>
+  </div>
+  <div class="grp">
+    <button class="btn pri" id="jalan" title="Kompilasi ui.c dengan LVGL asli ke WebAssembly dan jalankan di sini">Jalankan</button>
   </div>
 </header>
 
@@ -217,6 +226,16 @@ dialog h3{font:800 22px "Red Hat Display",sans-serif;margin:0 0 10px}
     <button class="btn" id="impX">Batal</button>
     <button class="btn pri" id="impOk">Muat</button>
   </div>
+</dialog>
+<dialog id="run" class="run" aria-labelledby="runJ">
+  <div class="row">
+    <h3 id="runJ">Simulator LVGL</h3>
+    <span class="note" id="runS"></span>
+    <button class="btn" id="runUlang" title="Kompilasi ulang dari desain sekarang">Muat ulang</button>
+    <button class="btn" id="runTab" title="Buka simulator di tab baru">Tab baru</button>
+    <button class="btn" id="runX">Tutup</button>
+  </div>
+  <div id="runIsi"></div>
 </dialog>
 <div id="toast"></div>
 
@@ -770,8 +789,33 @@ $('impOk').onclick=()=>{
   catch(_){$('impE').textContent='JSON tidak dikenali. Gunakan isi tab proyek.json.'}
 };
 
+/* ---------- simulator WebAssembly (butuh web/server.py) ---------- */
+let runUrl=null;
+function runPesan(html){$('runIsi').innerHTML=html}
+async function jalankan(){
+  const d=$('run');runUrl=null;$('runTab').disabled=true;$('runUlang').disabled=true;$('runS').textContent='';
+  runPesan('<p class="note">Mengompilasi ui.c dengan LVGL v'+esc(proj.ver)+' ke WebAssembly…</p>');
+  if(!d.open)d.showModal();
+  try{
+    const r=await fetch('api/jalankan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(proj)});
+    const j=await r.json().catch(()=>({galat:'Balasan server tidak terbaca (HTTP '+r.status+').'}));
+    if(!r.ok||!j.url){runPesan('<p class="note" style="color:#ffb4a6">Gagal menjalankan (HTTP '+r.status+').</p><pre>'+esc(j.galat||'')+'</pre>');return}
+    runUrl=j.url;
+    $('runS').textContent='LVGL v'+j.ver+' · '+j.w+'×'+j.h+' · '+(j.cache?'dari cache':'dikompilasi '+j.detik+' dtk');
+    runPesan('<iframe src="'+esc(j.url)+'" title="Simulator LVGL"></iframe>');
+    $('runTab').disabled=false;
+  }catch(e){
+    runPesan('<p class="note" style="color:#ffb4a6">Server simulator tidak bisa dihubungi. Simulator hanya jalan bila designer dibuka dari web/server.py, bukan sebagai berkas lokal.</p>');
+  }finally{$('runUlang').disabled=false}
+}
+$('jalan').onclick=jalankan;
+$('runUlang').onclick=jalankan;
+$('runTab').onclick=()=>{if(runUrl)window.open(runUrl,'_blank','noopener')};
+$('runX').onclick=()=>$('run').close();
+$('run').addEventListener('close',()=>runPesan(''));  /* lepas iframe agar wasm berhenti */
+
 addEventListener('keydown',e=>{
-  if(e.target.closest('input,textarea,select')||dlg.open)return;
+  if(e.target.closest('input,textarea,select')||dlg.open||$('run').open)return;
   const c=e.ctrlKey||e.metaKey,k=e.key.toLowerCase();
   if(c&&k==='z'){e.preventDefault();e.shiftKey?redo():undo();return}
   if(c&&k==='y'){e.preventDefault();redo();return}

@@ -1,6 +1,7 @@
 # Bangun simulator SDL untuk satu versi LVGL dan satu mode proyek.
 #   make V=9 MODE=contoh     (V = 8 | 9, MODE = contoh | semua)
-# Biasanya cukup lewat ./uji.sh.
+#   make V=9 wasm            pustaka LVGL WebAssembly untuk simulator web
+# Biasanya cukup lewat ./uji.sh (native) atau ../web/siapkan.sh (web).
 
 V    ?= 9
 MODE ?= contoh
@@ -40,11 +41,35 @@ $(APP)/ui.h: $(APP)/ui.c
 $(APP)/ui.o: $(APP)/ui.c $(APP)/ui.h conf$(V)/lv_conf.h
 	$(CC) $(CFLAGS) -Wall -Wextra -Werror -c $< -o $@
 
-$(APP)/sim: $(APP)/ui.o main.c port_sdl_v8.c port_sdl_v9.c img_logo.c port_sdl.h $(B)/liblvgl.a
-	$(CC) $(CFLAGS) -Wall $(UJI) -I$(APP) main.c port_sdl_v8.c port_sdl_v9.c img_logo.c $(APP)/ui.o \
+$(APP)/sim: $(APP)/ui.o main.c port_sdl_v8.c port_sdl_v9.c gambar.c gambar_pengganti.h port_sdl.h $(B)/liblvgl.a
+	$(CC) $(CFLAGS) -Wall $(UJI) -I$(APP) main.c port_sdl_v8.c port_sdl_v9.c gambar.c $(APP)/ui.o \
 		$(B)/liblvgl.a $(LIBSDL) -lm -o $@
+
+# ---------- WebAssembly (Emscripten) ----------
+# LVGL + driver SDL dikompilasi sekali per versi; server web hanya
+# mengompilasi ui.c tiap desain lalu me-link-nya ke pustaka ini.
+EMSDK ?= $(HOME)/emsdk
+EMCC  := $(EMSDK)/upstream/emscripten/emcc
+EMAR  := $(EMSDK)/upstream/emscripten/emar
+WB    := build/wasm-v$(V)
+WFLAGS := -O2 -DLV_CONF_INCLUDE_SIMPLE -Iconf$(V) -I$(LVGL) -sUSE_SDL=2
+WASM_OBJ := $(patsubst $(LVGL)/%.c,$(WB)/lvgl/%.o,$(LVGL_SRC)) $(WB)/port_sdl_v8.o $(WB)/port_sdl_v9.o
+
+wasm: $(WB)/liblvgl.a
+
+$(WB)/lvgl/%.o: $(LVGL)/%.c conf$(V)/lv_conf.h
+	@mkdir -p $(dir $@)
+	@$(EMCC) $(WFLAGS) -w -c $< -o $@
+
+$(WB)/port_%.o: port_%.c port_sdl.h conf$(V)/lv_conf.h
+	@mkdir -p $(dir $@)
+	$(EMCC) $(WFLAGS) -Wall -c $< -o $@
+
+$(WB)/liblvgl.a: $(WASM_OBJ)
+	@echo "  AR  $@ ($(words $(WASM_OBJ)) berkas)"
+	@$(EMAR) rcs $@ $^
 
 clean:
 	rm -rf build
 
-.PHONY: all clean
+.PHONY: all clean wasm

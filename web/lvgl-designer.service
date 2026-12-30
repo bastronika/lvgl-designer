@@ -1,0 +1,21 @@
+# Salin ke ~/.config/systemd/user/ lalu:
+#   systemctl --user daemon-reload && systemctl --user enable --now lvgl-designer
+[Unit]
+Description=LVGL UI designer + simulator WebAssembly
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/lvgl-designer
+Environment=PYTHONUNBUFFERED=1
+Environment=LVGL_HOST=0.0.0.0
+Environment=LVGL_PORT=8850
+Environment=EMSDK=%h/emsdk
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 %h/lvgl-designer/web/server.py
+Restart=always
+RestartSec=5
+Nice=10
+
+[Install]
+WantedBy=default.target

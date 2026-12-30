@@ -37,6 +37,29 @@ export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-dummy}"
 mkdir -p hasil
 gagal=0
 
+# Validasi proyek JSON (dipakai server web): isian yang disalin mentah ke
+# kode C harus ditolak, bukan diteruskan ke compiler.
+echo "=== validasi proyek untuk server web"
+tmpv=$(mktemp -d)
+node -e "
+const fs=require('fs');let js=fs.readFileSync('../index.html','utf8').split('<script>').pop().split('</script>')[0].trim().replace(/^\{/,'').replace(/\}\s*\$/,'').split('/* ---------- pointer interaction')[0].replace('const \$=i=>document.getElementById(i);','const \$=\$override;');
+fs.writeFileSync('$tmpv/p.json',new Function('document','\$override',js+';sample();proj.ver=\"9\";return gen()[\"proyek.json\"]')({},()=>({value:'10'})))"
+if node gen.js json - "$tmpv/ok" < "$tmpv/p.json" >/dev/null; then echo "  LULUS  proyek contoh diterima"; else echo "  GAGAL  proyek contoh ditolak"; gagal=1; fi
+while IFS='|' read -r ket ubah; do
+  node -e "const p=require('$tmpv/p.json');$ubah;process.stdout.write(JSON.stringify(p))" > "$tmpv/j.json"
+  if node gen.js json - "$tmpv/x" < "$tmpv/j.json" >/dev/null 2>&1; then echo "  GAGAL  $ket diterima"; gagal=1; else echo "  LULUS  $ket ditolak"; fi
+done <<'EOF'
+#include lewat warna latar|p.screens[0].bg='#000000);\n#include \"/etc/passwd\"\n//'
+#include lewat font|p.screens[0].kids[0].s.font='12, 0);\n#include </etc/passwd>\n//'
+kode lewat posisi x|p.screens[0].kids[0].x='1); system(0); (0'
+kode lewat animasi|p.screens[0].kids[1].e.anim='FADE);\n#include x\n//'
+kode lewat perataan|p.screens[0].kids[2].s.al='left);\n#include x\n//'
+kode lewat warna LED|p.screens[0].kids[0].kids[1].p.color='#fff);x(//'
+jenis widget asing|p.screens[0].kids[0].type='__proto__'
+layar terlalu besar|p.w=99999
+EOF
+rm -rf "$tmpv"
+
 for v in "${VERSI[@]}"; do
   for mode in contoh semua; do
     echo

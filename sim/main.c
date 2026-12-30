@@ -34,7 +34,7 @@
 #define muat_layar(s) lv_scr_load(s)
 #endif
 
-void img_logo_isi(void);
+void gambar_isi(void);
 
 static int gagal = 0;
 static const char * folder = NULL;
@@ -224,7 +224,7 @@ int main(int argc, char ** argv)
     printf("LVGL %d.%d.%d, video SDL: %s\n", LVGL_VERSION_MAJOR, LVGL_VERSION_MINOR, LVGL_VERSION_PATCH,
            SDL_GetCurrentVideoDriver());
 
-    img_logo_isi();
+    gambar_isi();
     layar_bawaan = layar_aktif();
     ui_init();
     jalan(300);

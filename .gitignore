@@ -5,3 +5,6 @@
 sim/lib/
 sim/build/
 sim/hasil/
+
+# server web: hasil build simulator wasm
+web/cache/

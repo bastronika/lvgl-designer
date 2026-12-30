@@ -1,4 +1,4 @@
-# LVGL UI designer
+# DSM LVGL Designer
 
 Perancang antarmuka LVGL dalam satu berkas: `index.html`. Buka di peramban,
 seret widget ke layar, lalu ambil `ui.c` / `ui.h` dari tab **Kode C**
@@ -15,6 +15,28 @@ while(1) { lv_timer_handler(); usleep(5000); }
 
 Font Montserrat yang dipakai harus diaktifkan di `lv_conf.h`; `ui.c` menolak
 dikompilasi (`#error`) bila belum.
+
+## Aplikasi desktop (Windows, macOS, Linux)
+
+`aplikasi/` membungkus designer, simulator, dan firmware siap pakai dengan
+Tauri 2. Pengguna tidak perlu Python, Node, Emscripten, atau PlatformIO; upload
+ditangani Rust lewat pustaka `espflash`.
+
+```bash
+python web/siapkan.py          # atau web/siapkan.sh; simulator siap pakai
+python aplikasi/siapkan.py     # kumpulkan halaman + bangun firmware
+cd aplikasi/src-tauri
+cargo test
+cargo tauri build              # hasil di target/release/bundle/
+```
+
+Jalankan `aplikasi/siapkan.py` lagi setiap kali `index.html`, `mesin/`, atau
+`firmware/` berubah. Installer ketiga sistem dibangun GitHub Actions
+(`.github/workflows/aplikasi.yml`) lewat tombol *Run workflow* atau tag `v*`.
+
+Di Linux pengguna perlu izin port serial: `sudo usermod -aG dialout $USER`,
+lalu masuk ulang. Installer belum ditandatangani, jadi Windows dan macOS akan
+menampilkan peringatan.
 
 ## Simulator web (WebAssembly)
 

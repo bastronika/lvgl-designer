@@ -1,6 +1,6 @@
 @echo off
 rem Klik dua kali: siapkan (sekali saja), nyalakan server, buka designer.
-title DSM LVGL UI designer
+title DSM LVGL Designer
 cd /d "%~dp0"
 where python >nul 2>nul || (echo Python tidak ditemukan. Pasang Python 3 dulu. & pause & exit /b 1)
 where node >nul 2>nul || (echo Node.js tidak ditemukan. Pasang Node.js dulu. & pause & exit /b 1)

@@ -1,4 +1,4 @@
-/* Menjalankan ui.c keluaran DSM LVGL UI designer di panel ESP32-S3 800x480. */
+/* Menjalankan ui.c keluaran DSM LVGL Designer di panel ESP32-S3 800x480. */
 #include <Arduino.h>
 #include <lvgl.h>
 #include "panel.h"
@@ -12,7 +12,7 @@ void setup()
 {
     Serial.begin(115200);
     delay(200);
-    Serial.printf("\nDSM LVGL UI designer - LVGL %d.%d.%d\n",
+    Serial.printf("\nDSM LVGL Designer - LVGL %d.%d.%d\n",
                   LVGL_VERSION_MAJOR, LVGL_VERSION_MINOR, LVGL_VERSION_PATCH);
     lv_init();
     lv_tick_set_cb(detak);

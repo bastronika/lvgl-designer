@@ -16,16 +16,20 @@ import esptool  # noqa: E402
 FLAG = ["--flash_mode", "dio", "--flash_freq", "80m", "--flash_size", "16MB"]
 
 
+def bagian_firmware(build, tmp):
+    """(alamat, berkas) semua bagian firmware; dipakai juga aplikasi/siapkan.py."""
+    # merge_bin menanam setelan flash ke bootloader, jadi MD5-nya sama dengan isi flash.
+    boot = str(Path(tmp) / "boot.bin")
+    esptool.main(["--chip", "esp32s3", "merge_bin", "-o", boot] + FLAG + ["0x0", str(build / "bootloader.bin")])
+    otadata = sorted(PAKET.glob("framework-arduinoespressif32*/tools/partitions/boot_app0.bin"))[0]
+    return [(0x0, boot), (0x8000, str(build / "partitions.bin")), (0xE000, str(otadata)),
+            (0x10000, str(build / "firmware.bin"))]
+
+
 def main():
     port, build, desain = sys.argv[1], Path(sys.argv[2]), sys.argv[3]
     with tempfile.TemporaryDirectory() as tmp:
-        # merge_bin menanam setelan flash ke bootloader, jadi MD5-nya sama dengan isi flash.
-        boot = str(Path(tmp) / "boot.bin")
-        esptool.main(["--chip", "esp32s3", "merge_bin", "-o", boot] + FLAG + ["0x0", str(build / "bootloader.bin")])
-        otadata = PAKET / "framework-arduinoespressif32@3.20014.231204" / "tools" / "partitions" / "boot_app0.bin"
-        bagian = [(0x0, boot), (0x8000, str(build / "partitions.bin")), (0xE000, str(otadata)),
-                  (0x10000, str(build / "firmware.bin")), (0x400000, desain)]
-
+        bagian = bagian_firmware(build, tmp) + [(0x400000, desain)]
         esp = esptool.get_default_connected_device([port], port=port, connect_attempts=7, initial_baud=115200, chip="esp32s3")
         esp = esp.run_stub()
         esp.change_baud(460800)

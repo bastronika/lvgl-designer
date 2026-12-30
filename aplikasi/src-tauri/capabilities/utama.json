@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "utama",
+  "description": "Hanya jendela designer; jendela simulator tidak punya akses apa pun.",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "allow-buka-simulator",
+    "allow-buka-proyek",
+    "allow-simpan-proyek",
+    "allow-lupakan-berkas",
+    "allow-ekspor-kode",
+    "allow-daftar-board",
+    "allow-unggah",
+    { "identifier": "opener:allow-open-url", "allow": [{ "url": "https://dsmulyo.co.id" }, { "url": "https://dsmulyo.co.id/*" }] }
+  ]
+}

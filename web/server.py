@@ -49,6 +49,7 @@ PORT = int(os.environ.get("LVGL_PORT", "8850"))
 MAKS_BODY = 1 << 20          # 1 MB JSON proyek
 SIMPAN_BUILD = 40            # build lama di luar ini dihapus
 POLA_HASH = re.compile(r"^[0-9a-f]{24}$")
+ASET = {"dsm-mark.png": "image/png", "Montserrat-Medium.ttf": "font/ttf"}
 BERKAS_SIM = {
     "index.html": "text/html; charset=utf-8",
     "index.js": "text/javascript; charset=utf-8",
@@ -349,6 +350,8 @@ class Penangan(BaseHTTPRequestHandler):
         if jalur == "/api/status":
             return self.json(200, status())
         bagian = jalur.strip("/").split("/")
+        if len(bagian) == 2 and bagian[0] == "aset" and bagian[1] in ASET:
+            return self.kirim(200, (AKAR / "aset" / bagian[1]).read_bytes(), ASET[bagian[1]])
         if len(bagian) == 3 and bagian[0] == "mesin" and bagian[1] in ("8", "9") and bagian[2] in BERKAS_SIM:
             p = MESIN / "build" / ("web-v" + bagian[1]) / bagian[2]
             if p.is_file():

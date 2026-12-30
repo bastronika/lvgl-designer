@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Simulator LVGL</title>
+<title>DSM LVGL Designer · Simulator</title>
 <style>
-:root{color-scheme:dark;--bg:#070d26;--mut:#a3aedc;--red:#ffb4a6}
+:root{color-scheme:dark;--bg:#070a12;--mut:#97a0b5;--red:#ffb0a6}
 html,body{height:100%;margin:0}
 body{background:var(--bg);display:grid;place-items:center;font:14px/1.4 system-ui,sans-serif;color:var(--mut);overflow:hidden}
 #canvas{display:block;width:var(--cw,auto)!important;height:var(--ch,auto)!important;image-rendering:pixelated;touch-action:none;outline:none;box-shadow:0 0 0 1px #33427f}
@@ -14,10 +14,11 @@ body{background:var(--bg);display:grid;place-items:center;font:14px/1.4 system-u
 </style>
 </head>
 <body>
-<canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+<canvas id="canvas" tabindex="-1"></canvas>
 <div id="st">Memuat LVGL…</div>
 <script>
 var st = document.getElementById('st');
+document.getElementById("canvas").addEventListener("contextmenu", function (e) { e.preventDefault(); });
 var ukuran;
 function galat(t) { st.className = 'galat'; st.textContent = t; if (!st.isConnected) document.body.append(st); }
 /* Designer menyimpan proyeknya di localStorage; halaman ini membacanya dari sana. */

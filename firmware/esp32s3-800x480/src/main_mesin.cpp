@@ -36,7 +36,7 @@ void setup()
 {
     Serial.begin(115200);
     delay(200);
-    Serial.printf("\nDSM LVGL UI designer - LVGL %d.%d.%d\n",
+    Serial.printf("\nDSM LVGL Designer - LVGL %d.%d.%d\n",
                   LVGL_VERSION_MAJOR, LVGL_VERSION_MINOR, LVGL_VERSION_PATCH);
     lv_init();
     lv_tick_set_cb(detak);
@@ -48,7 +48,7 @@ void setup()
     const char *galat = muat_desain();
     if (galat) {
         lv_obj_t *l = lv_label_create(lv_screen_active());
-        lv_label_set_text_fmt(l, "DSM LVGL UI designer\n\n%s", galat);
+        lv_label_set_text_fmt(l, "DSM LVGL Designer\n\n%s", galat);
         lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_center(l);
     }

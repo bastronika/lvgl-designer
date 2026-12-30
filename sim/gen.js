@@ -22,12 +22,13 @@ if (!['contoh', 'semua', 'acak', 'json'].includes(mode) || !out || (mode !== 'js
 
 /* ---------- ambil isi skrip designer ---------- */
 const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+const Gambar = require('../aset/gambar.js');
 let js = html.split('<script>').pop().split('</script>')[0];
 js = js.trim().replace(/^\{/, '').replace(/\}\s*$/, '');
 js = js.split('/* ---------- pointer interaction')[0];
 js = js.replace('const $=i=>document.getElementById(i);', 'const $=$override;');
-const D = new Function('document', '$override', js + `;return{T,EV,AN,S,gen,sample,mk,uid,
-  ambil:()=>proj,pasang:p=>{proj=p}};`)({}, () => ({ value: '10' }));
+const D = new Function('document', '$override', 'Gambar', js + `;return{T,EV,AN,S,gen,sample,mk,uid,
+  ambil:()=>proj,pasang:p=>{proj=p}};`)({}, () => ({ value: '10' }), Gambar);
 
 /* ---------- validasi proyek dari luar ---------- */
 class Galat extends Error {}
@@ -73,6 +74,9 @@ function bersihkan(p) {
   if (!['8', '9'].includes(ver)) tolak('versi LVGL harus 8 atau 9');
   const hasil = { ver, w: bulat(p.w, 16, 2048, 'lebar layar'), h: bulat(p.h, 16, 2048, 'tinggi layar'), screens: [] };
   if (!Array.isArray(p.screens) || !p.screens.length || p.screens.length > 32) tolak('jumlah layar harus 1..32');
+  /* Hanya nama gambar yang masuk ke kode C; pikselnya tidak dibutuhkan di sini. */
+  const NAMA = /^[A-Za-z_]\w{0,27}$/;
+  for (const k of Object.keys(p.img || {})) { if (!NAMA.test(k)) tolak('nama gambar tidak sah'); (hasil.img ??= {})[k] = {}; }
   let jumlah = 0;
   const widget = (w, kedalaman, apa0) => {
     if (++jumlah > 1000) tolak('terlalu banyak widget (maks 1000)');
@@ -111,7 +115,9 @@ function bersihkan(p) {
     if (!s || typeof s !== 'object' || !Array.isArray(s.kids)) tolak(`layar ${i + 1} rusak`);
     hasil.screens.push({
       id: teks(s.id, 64, `layar ${i + 1}`), name: teks(s.name, 64, `layar ${i + 1}`) || `Layar${i + 1}`,
-      bg: warna(s.bg, `layar ${i + 1} latar`), kids: s.kids.map((k, j) => widget(k, 0, `layar ${i + 1} widget ${j + 1}`)),
+      bg: warna(s.bg, `layar ${i + 1} latar`),
+      bg2: warna(s.bg2, `layar ${i + 1} gradasi`), arah: s.arah === 'hor' ? 'hor' : 'ver', gbrm: s.gbrm === 'regang' ? 'regang' : 'isi',
+      gbr: s.gbr && Object.hasOwn(hasil.img || {}, s.gbr) ? s.gbr : '', kids: s.kids.map((k, j) => widget(k, 0, `layar ${i + 1} widget ${j + 1}`)),
     });
   });
   return hasil;
@@ -124,6 +130,11 @@ function acak(benih) {
   const r = (a, b) => a + Math.floor(rnd() * (b - a + 1)), satu = l => l[r(0, l.length - 1)], ya = p => rnd() < p;
   const wrn = () => '#' + [0, 0, 0].map(() => r(0, 255).toString(16).padStart(2, '0')).join('');
   proj.screens = Array.from({ length: 6 }, (_, i) => ({ id: uid(), name: 'L' + i, bg: ya(.7) ? wrn() : '', kids: [] }));
+  proj.img = { img_a: { w: 1, h: 1 }, img_b: { w: 1, h: 1 } };
+  for (const s of proj.screens) {
+    if (ya(.5)) { s.bg2 = wrn(); s.arah = satu(['ver', 'hor']); }
+    if (ya(.4)) { s.gbr = satu(['img_a', 'img_b', 'hilang']); s.gbrm = satu(['isi', 'regang']); }
+  }
   const teksAcak = () => satu(['Suhu 26\u00b0C', '', 'a', 'Baris satu\nBaris dua', '"kutip" \\ 100%', 'Teks yang cukup panjang untuk terpotong atau melipat']);
   for (const s of proj.screens) {
     const isi = (l, dalam) => {
@@ -136,6 +147,7 @@ function acak(benih) {
         if (ya(.1)) p.hidden = true;
         if ('val' in p || t === 'chart') { p.min = r(-50, 20); p.max = ya(.1) ? p.min : r(30, 200); }
         if ('val' in p) p.val = r(-80, 250);
+        if ('src' in p) p.src = satu(['img_a', 'img_b', 'img_b', 'img_luar']);
         if ('pad' in p) p.pad = r(0, 20);
         if ('color' in p) p.color = wrn();
         if ('opts' in p) { p.opts = satu(['A\nB\nC', 'Satu', 'Senin\nSelasa\nRabu\nKamis']); p.sel = r(0, 3); }
@@ -194,3 +206,14 @@ for (const f of ['ui.c', 'ui.h']) fs.writeFileSync(path.join(out, f), hasil[f]);
 fs.writeFileSync(path.join(out, 'proyek.json'), JSON.stringify(proj)); // sudah divalidasi pada mode json
 fs.writeFileSync(path.join(out, 'layar.json'), JSON.stringify({ ver, w: proj.w, h: proj.h }));
 console.log(`ui.c/ui.h (${mode}, LVGL v${ver}, ${proj.w}x${proj.h}) -> ${out}`);
+
+if (mode === 'acak') {
+  /* Piksel buatan untuk tiap varian: _a tak tembus, _b tembus pandang. */
+  const d = Gambar.varian(proj).map(x => {
+    const rgba = new Uint8ClampedArray(x.w * x.h * 4);
+    for (let i = 0; i < rgba.length; i += 4) { rgba[i] = i * 7 >> 2; rgba[i + 1] = i / x.w; rgba[i + 2] = 255 - (i >> 5); rgba[i + 3] = x.nama === 'img_b' ? i >> 3 : 255; }
+    return { v: x.v, w: x.w, h: x.h, rgba };
+  });
+  fs.writeFileSync(path.join(out, 'ui_gambar.c'), Gambar.kodeC(d, ver === '9'));
+  fs.writeFileSync(path.join(out, 'gambar.bin'), Gambar.paket(d, ver === '9' ? 16 : 32));
+}

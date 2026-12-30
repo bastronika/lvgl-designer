@@ -21,6 +21,7 @@ berdasarkan hash kode, jadi menekan Jalankan dua kali tanpa perubahan instan.
 Pengaturan lewat env: LVGL_HOST (bawaan 0.0.0.0, di Windows 127.0.0.1),
 LVGL_PORT (8850), EMSDK (~/emsdk), PIO (lokasi pio bila tidak ditemukan).
 """
+import base64
 import hashlib
 import json
 import os
@@ -47,6 +48,7 @@ HOST = os.environ.get("LVGL_HOST", "127.0.0.1" if WINDOWS else "0.0.0.0")
 PORT = int(os.environ.get("LVGL_PORT", "8850"))
 
 MAKS_BODY = 1 << 20          # 1 MB JSON proyek
+MAKS_GAMBAR = 6 << 20        # ukuran partisi gambar di board
 SIMPAN_BUILD = 40            # build lama di luar ini dihapus
 POLA_HASH = re.compile(r"^[0-9a-f]{24}$")
 ASET = {"dsm-mark.png": "image/png", "Montserrat-Medium.ttf": "font/ttf"}
@@ -244,7 +246,7 @@ def firmware_usang(dir_fw: Path, hasil: Path) -> bool:
     return max(p.stat().st_mtime for p in sumber) > hasil.stat().st_mtime
 
 
-def kerjakan_upload(dir_fw: Path, desain: bytes, port: str) -> None:
+def kerjakan_upload(dir_fw: Path, desain: bytes, gambar: bytes, port: str) -> None:
     ok = False
     tmp = Path(tempfile.mkdtemp(prefix="tmp-", dir=str(CACHE)))
     try:
@@ -257,8 +259,10 @@ def kerjakan_upload(dir_fw: Path, desain: bytes, port: str) -> None:
         upload["tahap"] = "Menulis ke board di " + port
         # Kepala 16 byte: dibaca firmware di src/main_mesin.cpp.
         (tmp / "desain.bin").write_bytes(struct.pack("<4sIII", b"DSMD", 1, len(desain), zlib.crc32(desain)) + desain)
+        (tmp / "gambar.bin").write_bytes(gambar)
         python_pio = next(p for p in (Path(str(PIO)).with_name("python.exe"), Path(str(PIO)).with_name("python")) if p.exists())
-        ok = jalankan_catat([str(python_pio), str(AKAR / "web" / "flash.py"), port, str(hasil), str(tmp / "desain.bin")])
+        ok = jalankan_catat([str(python_pio), str(AKAR / "web" / "flash.py"), port, str(hasil), str(tmp / "desain.bin"),
+                             str(tmp / "gambar.bin")])
     except Exception as e:  # utas latar: galat harus sampai ke pengguna
         catat("\n%s: %s\n" % (type(e).__name__, e))
     finally:
@@ -275,8 +279,13 @@ def mulai_upload(isi: bytes) -> Tuple[int, Dict[str, object]]:
     try:
         d = json.loads(isi.decode("utf-8"))
         proyek, id_papan, port = d["proyek"], str(d["papan"]), str(d["port"])
+        gambar = base64.b64decode(d["gambar"], validate=True)
     except (ValueError, KeyError, TypeError):
         return 400, {"galat": "permintaan tidak lengkap"}
+    if len(gambar) < 32 or gambar[:4] != b"DSMG":
+        return 400, {"galat": "paket gambar rusak"}
+    if len(gambar) > MAKS_GAMBAR:
+        return 400, {"galat": "gambar di desain ini melebihi 6 MB; kurangi jumlah atau ukurannya"}
     papan = PAPAN.get(id_papan)
     if not papan:
         return 400, {"galat": "board tidak dikenal"}
@@ -297,7 +306,7 @@ def mulai_upload(isi: bytes) -> Tuple[int, Dict[str, object]]:
                                   % (papan["ver"], papan["w"], papan["h"])}
         desain = (tmp / "proyek.json").read_bytes()
         upload.update(jalan=True, ok=None, tahap="Memulai", log="")
-        threading.Thread(target=kerjakan_upload, args=(FIRMWARE / id_papan, desain, port), daemon=True).start()
+        threading.Thread(target=kerjakan_upload, args=(FIRMWARE / id_papan, desain, gambar, port), daemon=True).start()
         diserahkan = True
         return 202, {"mulai": True}
     finally:
@@ -370,8 +379,8 @@ class Penangan(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             n = -1
-        if n <= 0 or n > MAKS_BODY:
-            return self.json(413, {"galat": "proyek kosong atau lebih dari 1 MB"})
+        if n <= 0 or n > MAKS_BODY + (MAKS_GAMBAR * 4 // 3 + 4 if self.path == "/api/upload" else 0):
+            return self.json(413, {"galat": "proyek kosong atau terlalu besar"})
         isi = self.rfile.read(n)
         if self.path == "/api/upload":
             if not self.boleh_lokal() or not self.headers.get("Content-Type", "").startswith("application/json"):

@@ -1,4 +1,4 @@
-/* Firmware siap pakai: menampilkan desain JSON dari partisi "desain".
+/* Firmware siap pakai: menampilkan desain JSON dari partisi "desain" dan "gambar".
  * Mengganti desain cukup menulis ulang partisi itu (web/flash.py). */
 #include <Arduino.h>
 #include <esp_partition.h>
@@ -11,24 +11,50 @@ SET_LOOP_TASK_STACK_SIZE(24 * 1024); /* setup() ikut memakai tumpukan ini; mesin
 
 static uint32_t detak() { return millis(); }
 
-/* Kepala 16 byte: "DSMD", versi, panjang, crc32; lalu JSON. */
+/* Kepala 16 byte: tanda, versi, panjang, crc32; lalu isi. Desain: "DSMD" + JSON.
+ * Gambar: "DSMG" + isi dari Gambar.paket() di aset/gambar.js. */
+struct kepala_t { char tanda[4]; uint32_t versi, panjang, crc; };
+
+/* Baca kepala + isi ke PSRAM, ditutup nol. NULL bila gagal; sebabnya di *galat. */
+static uint8_t *baca_partisi(const char *nama, const char *tanda, uint32_t *panjang, const char **galat)
+{
+    kepala_t k;
+    const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, nama);
+    *galat = "partisi tidak ada";
+    if (!p || esp_partition_read(p, 0, &k, sizeof(k)) != ESP_OK) return NULL;
+    *galat = "belum ada desain";
+    if (memcmp(k.tanda, tanda, 4) != 0) return NULL;
+    *galat = "versi desain tidak dikenal";
+    if (k.versi != 1) return NULL;
+    *galat = "ukuran desain salah";
+    if (k.panjang == 0 || k.panjang > p->size - sizeof(k)) return NULL;
+    *galat = "memori habis";
+    uint8_t *b = (uint8_t *)ps_malloc(sizeof(k) + k.panjang + 1);
+    if (!b) return NULL;
+    memcpy(b, &k, sizeof(k));
+    if (esp_partition_read(p, sizeof(k), b + sizeof(k), k.panjang) != ESP_OK
+        || esp_rom_crc32_le(0, b + sizeof(k), k.panjang) != k.crc) {
+        *galat = "desain rusak";
+        free(b);
+        return NULL;
+    }
+    b[sizeof(k) + k.panjang] = 0;
+    *panjang = sizeof(k) + k.panjang;
+    return b;
+}
+
 static const char *muat_desain()
 {
-    struct { char tanda[4]; uint32_t versi, panjang, crc; } k;
-    const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, (esp_partition_subtype_t)0x40, "desain");
-    if (!p || esp_partition_read(p, 0, &k, sizeof(k)) != ESP_OK) return "partisi desain tidak ada";
-    if (memcmp(k.tanda, "DSMD", 4) != 0) return "belum ada desain";
-    if (k.versi != 1) return "versi desain tidak dikenal";
-    if (k.panjang == 0 || k.panjang > p->size - sizeof(k)) return "ukuran desain salah";
-    char *json = (char *)ps_malloc(k.panjang + 1);
-    if (!json) return "memori habis";
-    const char *galat = "desain rusak";
-    if (esp_partition_read(p, sizeof(k), json, k.panjang) == ESP_OK
-        && esp_rom_crc32_le(0, (const uint8_t *)json, k.panjang) == k.crc) {
-        json[k.panjang] = 0;
-        galat = mesin_muat(json);
-    }
-    free(json);
+    const char *galat, *galat_gambar;
+    uint32_t n = 0, ng = 0;
+    uint8_t *d = baca_partisi("desain", "DSMD", &n, &galat);
+    if (!d) return galat;
+    uint8_t *g = baca_partisi("gambar", "DSMG", &ng, &galat_gambar);
+    if (!g) Serial.printf("Gambar tidak dimuat: %s\n", galat_gambar);
+    galat = mesin_muat((const char *)d + sizeof(kepala_t), g, ng);
+    free(d);
+    if (galat) free(g); /* bila berhasil, mesin terus memakai piksel di g */
+    else if (g) Serial.printf("Gambar: %u B\n", (unsigned)ng);
     return galat;
 }
 

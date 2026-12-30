@@ -82,7 +82,7 @@ def bangun_mesin(v):
     jalankan(EMCC, "-O2", "-DLV_CONF_INCLUDE_SIMPLE", "-I" + str(SIM / ("conf" + v)),
              "-I" + str(SIM / "lib" / ("lvgl" + v)), "-I" + str(SIM), "-I" + str(MESIN),
              "-sUSE_SDL=2", "-sALLOW_MEMORY_GROWTH=1", "-sENVIRONMENT=web", "-sSTACK_SIZE=256KB",
-             "-sEXPORTED_RUNTIME_METHODS=ccall", "--shell-file", MESIN / "web.html",
+             "-sEXPORTED_RUNTIME_METHODS=ccall,HEAPU8", "-sEXPORTED_FUNCTIONS=_main,_malloc,_free", "--shell-file", MESIN / "web.html",
              MESIN / "web.c", MESIN / "mesin.c", MESIN / "cJSON.c", pustaka(v), "-o", keluar / "index.html",
              env=env_emcc())
 

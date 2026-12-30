@@ -1,6 +1,6 @@
 """Tulis firmware siap pakai dan desain ke board; bagian yang sudah sama dilewati.
 
-    python flash.py <port> <folder build PlatformIO> <desain.bin>
+    python flash.py <port> <folder build PlatformIO> <desain.bin> <gambar.bin>
 
 Dijalankan server.py dengan Python milik PlatformIO (butuh pyserial + esptool).
 """
@@ -27,9 +27,9 @@ def bagian_firmware(build, tmp):
 
 
 def main():
-    port, build, desain = sys.argv[1], Path(sys.argv[2]), sys.argv[3]
+    port, build, desain, gambar = sys.argv[1], Path(sys.argv[2]), sys.argv[3], sys.argv[4]
     with tempfile.TemporaryDirectory() as tmp:
-        bagian = bagian_firmware(build, tmp) + [(0x400000, desain)]
+        bagian = bagian_firmware(build, tmp) + [(0x400000, desain), (0x480000, gambar)]
         esp = esptool.get_default_connected_device([port], port=port, connect_attempts=7, initial_baud=115200, chip="esp32s3")
         esp = esp.run_stub()
         esp.change_baud(460800)

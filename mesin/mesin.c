@@ -5,7 +5,13 @@
 #include "cJSON.h"
 #if LVGL_VERSION_MAJOR >= 9
 #include "src/display/lv_display_private.h" /* prev_scr, lihat mesin_muat() */
+#if __has_include("src/misc/cache/instance/lv_image_cache.h")
+#include "src/misc/cache/instance/lv_image_cache.h"
+#else
+#include "src/misc/cache/lv_image_cache.h"
 #endif
+#endif
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -73,7 +79,7 @@ static const lv_font_t * font(int32_t px)
     return NULL;
 }
 
-/* Designer hanya menyimpan nama gambar, jadi semua gambar diganti papan catur. */
+/* Pengganti untuk gambar yang hanya berupa nama variabel di firmware pengguna. */
 #define SISI 32
 static uint32_t piksel[SISI * SISI];
 static const lv_img_dsc_t gambar = {
@@ -84,6 +90,58 @@ static const lv_img_dsc_t gambar = {
 #endif
     .data_size = sizeof(piksel), .data = (const uint8_t *)piksel
 };
+
+/* Tata letak: lihat paket() di aset/gambar.js. */
+typedef struct { char nama[48]; uint16_t w, h; uint32_t fmt, letak, ukuran; } entri_t;
+typedef struct { const char * nama; lv_img_dsc_t d; } gbr_t;
+static gbr_t * gbr, * gbr_baru;
+static int n_gbr_baru;
+
+static const char * baca_paket(const uint8_t * b, uint32_t panjang)
+{
+    gbr_baru = NULL; n_gbr_baru = 0;
+    if(!b || panjang == 0) return NULL;
+    if(panjang < 32 || memcmp(b, "DSMG", 4) != 0) return "paket gambar rusak";
+    b += 16; panjang -= 16;
+    uint32_t n;
+    memcpy(&n, b, 4);
+    if(n > (panjang - 16) / sizeof(entri_t)) return "paket gambar rusak";
+    if(n == 0) return NULL;
+    gbr_baru = calloc(n, sizeof(*gbr_baru));
+    if(!gbr_baru) return "memori habis";
+    const entri_t * e = (const entri_t *)(b + 16);
+    for(uint32_t i = 0; i < n; i++, e++) {
+        static const uint8_t BPP[] = {4, 2, 3};
+        if(e->nama[47] || e->fmt > 2 || !e->w || !e->h || e->w > 2047 || e->h > 2047 || e->letak % 4
+           || e->ukuran != (uint32_t)e->w * e->h * BPP[e->fmt] || e->letak > panjang || e->ukuran > panjang - e->letak)
+            return "paket gambar rusak";
+        lv_img_dsc_t * d = &gbr_baru[i].d;
+        gbr_baru[i].nama = e->nama;
+        d->header.w = e->w;
+        d->header.h = e->h;
+#if LVGL_VERSION_MAJOR >= 9
+        d->header.magic = LV_IMAGE_HEADER_MAGIC;
+        d->header.cf = e->fmt == 0 ? LV_COLOR_FORMAT_ARGB8888 : e->fmt == 1 ? LV_COLOR_FORMAT_RGB565 : LV_COLOR_FORMAT_RGB565A8;
+        d->header.stride = e->w * (e->fmt == 0 ? 4 : 2);
+#else
+        if(e->fmt != 0) return "format gambar tidak didukung";
+        d->header.cf = LV_IMG_CF_TRUE_COLOR_ALPHA;
+#endif
+        d->data = b + e->letak;
+        d->data_size = e->ukuran;
+    }
+    n_gbr_baru = n;
+    return NULL;
+}
+
+/* Varian gambar seukuran pemakaiannya; NULL bila tidak ada di paket. */
+static const lv_img_dsc_t * cari_gambar(const char * nama, int32_t w, int32_t h, bool isi)
+{
+    char v[64];
+    snprintf(v, sizeof(v), "%s_%s%dx%d", nama, isi ? "isi" : "", (int)w, (int)h);
+    for(int i = 0; i < n_gbr_baru; i++) if(strcmp(gbr_baru[i].nama, v) == 0) return &gbr_baru[i].d;
+    return NULL;
+}
 
 /* ---------- event: pindah layar ---------- */
 static const struct { const char * nama; lv_scr_load_anim_t a; } ANIM[] = {
@@ -230,7 +288,10 @@ static lv_obj_t * buat(const char * t, lv_obj_t * induk, const cJSON * w, const 
         lv_roller_set_selected(o, angka(p, "sel"), LV_ANIM_OFF);
         lv_obj_set_height(o, angka(w, "h"));
     }
-    else if(JENIS("img")) { o = lv_img_create(induk); ukuran(o, w, false); lv_img_set_src(o, &gambar); }
+    else if(JENIS("img")) { o = lv_img_create(induk); ukuran(o, w, false); 
+        const lv_img_dsc_t * g = cari_gambar(teks(p, "src"), angka(w, "w"), angka(w, "h"), false);
+        lv_img_set_src(o, g ? g : &gambar);
+    }
     else if(JENIS("chart")) { o = lv_chart_create(induk); ukuran(o, w, false); grafik(o, p, ic); }
     else if(JENIS("kb")) { o = lv_keyboard_create(induk); ukuran(o, w, false); }
     else return NULL;
@@ -297,7 +358,7 @@ static void widget(const cJSON * w, lv_obj_t * induk, int dalam)
 int mesin_jumlah_layar(void) { return jumlah; }
 lv_obj_t * mesin_layar(int i) { return i >= 0 && i < jumlah ? layar[i] : NULL; }
 
-const char * mesin_muat(const char * json)
+const char * mesin_muat(const char * json, const uint8_t * paket, uint32_t panjang)
 {
     if(!piksel[0])
         for(int i = 0; i < SISI * SISI; i++)
@@ -310,14 +371,26 @@ const char * mesin_muat(const char * json)
     int n = cJSON_GetArraySize(daftar_layar), i = 0;
     if(!cJSON_IsArray(daftar_layar) || n < 1 || n > MAKS_LAYAR) { cJSON_Delete(akar); return "jumlah layar harus 1..32"; }
 
+    galat = baca_paket(paket, panjang);
+    if(galat) { free(gbr_baru); gbr_baru = NULL; cJSON_Delete(akar); return galat; }
+
     memset(baru, 0, sizeof(baru));
+    int32_t lebar = angka(akar, "w"), tinggi = angka(akar, "h");
     const cJSON * s, * w;
     cJSON_ArrayForEach(s, daftar_layar) {
         lv_obj_t * l = baru[i++] = lv_obj_create(NULL);
         lv_obj_clear_flag(l, LV_OBJ_FLAG_SCROLLABLE);
-        if(!kosong(s, "bg")) {
-            lv_obj_set_style_bg_color(l, warna(teks(s, "bg")), UTAMA);
+        if(!kosong(s, "bg") || !kosong(s, "bg2")) {
+            lv_obj_set_style_bg_color(l, warna(kosong(s, "bg") ? "#ffffff" : teks(s, "bg")), UTAMA);
             lv_obj_set_style_bg_opa(l, 255, UTAMA);
+        }
+        if(!kosong(s, "bg2")) {
+            lv_obj_set_style_bg_grad_color(l, warna(teks(s, "bg2")), UTAMA);
+            lv_obj_set_style_bg_grad_dir(l, strcmp(teks(s, "arah"), "hor") == 0 ? LV_GRAD_DIR_HOR : LV_GRAD_DIR_VER, UTAMA);
+        }
+        if(!kosong(s, "gbr")) {
+            const lv_img_dsc_t * g = cari_gambar(teks(s, "gbr"), lebar, tinggi, strcmp(teks(s, "gbrm"), "regang") != 0);
+            if(g) lv_obj_set_style_bg_img_src(l, g, UTAMA);
         }
         cJSON_ArrayForEach(w, ambil(s, "kids")) widget(w, l, 0);
     }
@@ -331,6 +404,7 @@ const char * mesin_muat(const char * json)
 
     if(galat) {
         for(i = 0; i < n; i++) if(baru[i]) lv_obj_del(baru[i]);
+        free(gbr_baru); gbr_baru = NULL;
         return galat;
     }
     lv_obj_t * lama[MAKS_LAYAR];
@@ -343,5 +417,12 @@ const char * mesin_muat(const char * json)
      * dan akan menggambarnya; di bawah ini layar itu dihapus. */
     lv_disp_get_default()->prev_scr = NULL;
     for(i = 0; i < n_lama; i++) lv_obj_del(lama[i]);
+#if LVGL_VERSION_MAJOR >= 9
+    lv_image_cache_drop(NULL);
+#else
+    lv_img_cache_invalidate_src(NULL);
+#endif
+    free(gbr);
+    gbr = gbr_baru; gbr_baru = NULL;
     return NULL;
 }

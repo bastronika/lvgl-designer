@@ -7,7 +7,7 @@ use serde::Serialize;
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
-const MAKS_PROYEK: u64 = 4 << 20;
+const MAKS_PROYEK: u64 = 16 << 20;
 
 #[derive(Default)]
 pub struct Terbuka(Mutex<Option<PathBuf>>);
@@ -70,14 +70,16 @@ pub async fn simpan_proyek(app: AppHandle, terbuka: State<'_, Terbuka>, isi: Str
 }
 
 #[tauri::command]
-pub async fn ekspor_kode(app: AppHandle, c: String, h: String) -> Result<Option<String>, String> {
+pub async fn ekspor_kode(app: AppHandle, c: String, h: String, gambar: Option<String>) -> Result<Option<String>, String> {
     let Some(d) = app.dialog().file().blocking_pick_folder() else { return Ok(None) };
     let d = d.into_path().map_err(|e| e.to_string())?;
-    let (pc, ph) = (d.join("ui.c"), d.join("ui.h"));
-    if pc.exists() || ph.exists() {
+    let mut berkas = vec![("ui.c", c), ("ui.h", h)];
+    berkas.extend(gambar.map(|g| ("ui_gambar.c", g)));
+    let ada: Vec<_> = berkas.iter().map(|b| b.0).filter(|n| d.join(n).exists()).collect();
+    if !ada.is_empty() {
         let ya = app
             .dialog()
-            .message(format!("ui.c atau ui.h sudah ada di {}. Timpa?", d.display()))
+            .message(format!("{} sudah ada di {}. Timpa?", ada.join(", "), d.display()))
             .title("Simpan kode")
             .buttons(MessageDialogButtons::OkCancelCustom("Timpa".into(), "Batal".into()))
             .blocking_show();
@@ -85,7 +87,9 @@ pub async fn ekspor_kode(app: AppHandle, c: String, h: String) -> Result<Option<
             return Ok(None);
         }
     }
-    tulis(&pc, &c).and_then(|_| tulis(&ph, &h)).map_err(|e| e.to_string())?;
+    for (n, isi) in &berkas {
+        tulis(&d.join(n), isi).map_err(|e| format!("{n}: {e}"))?;
+    }
     Ok(Some(d.display().to_string()))
 }
 

@@ -2,6 +2,7 @@
 
 use std::{collections::BTreeMap, sync::atomic::{AtomicBool, Ordering}};
 
+use base64::prelude::*;
 use espflash::{
     connection::{Connection, ResetAfterOperation, ResetBeforeOperation},
     flasher::Flasher,
@@ -14,7 +15,9 @@ use tauri::{ipc::Channel, State};
 
 /// Letak bagian di flash; sama dengan firmware/*/partisi-mesin.csv dan web/flash.py.
 const ALAMAT_DESAIN: u32 = 0x40_0000;
-const MAKS_DESAIN: usize = 0x20_0000 - 16;
+const MAKS_DESAIN: usize = 0x8_0000 - 16;
+const ALAMAT_GAMBAR: u32 = 0x48_0000;
+const MAKS_GAMBAR: usize = 0x60_0000;
 
 macro_rules! firmware {
     ($papan:literal) => {
@@ -120,6 +123,18 @@ fn periksa(papan: &Papan, desain: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Paket dari Gambar.paket() di aset/gambar.js, sudah lengkap dengan kepalanya.
+fn periksa_gambar(b: &[u8]) -> Result<(), String> {
+    let u32_di = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
+    if b.len() < 32 || &b[..4] != b"DSMG" || u32_di(8) as usize != b.len() - 16 || u32_di(12) != crc32fast::hash(&b[16..]) {
+        return Err("Paket gambar rusak.".into());
+    }
+    if b.len() > MAKS_GAMBAR {
+        return Err(format!("Gambar di desain ini {:.1} MB, board hanya muat {} MB. Kurangi jumlah atau ukuran gambar.", b.len() as f64 / 1048576.0, MAKS_GAMBAR >> 20));
+    }
+    Ok(())
+}
+
 struct Kemajuan<'a> {
     kanal: &'a Channel<Kabar>,
     /// Nama bagian sesuai urutan penulisan; init() tidak dipanggil untuk bagian yang dilewati.
@@ -152,10 +167,11 @@ impl ProgressCallbacks for Kemajuan<'_> {
     }
 }
 
-pub fn tulis(id: &str, port: &str, desain: &str, kanal: &Channel<Kabar>) -> Result<(), String> {
+pub fn tulis(id: &str, port: &str, desain: &str, gambar: &[u8], kanal: &Channel<Kabar>) -> Result<(), String> {
     let papan = daftar_papan().remove(id).ok_or("Board tidak dikenal.")?;
     let (_, bagian) = FIRMWARE.iter().find(|f| f.0 == id).ok_or("Firmware board ini tidak ada.")?;
     periksa(&papan, desain)?;
+    periksa_gambar(gambar)?;
     let (_, info) = port_usb()?
         .into_iter()
         .find(|p| p.0 == port)
@@ -177,19 +193,21 @@ pub fn tulis(id: &str, port: &str, desain: &str, kanal: &Channel<Kabar>) -> Resu
     let data = bungkus(desain.as_bytes());
     let mut segmen: Vec<Segment> = bagian.iter().map(|b| Segment::new(b.0, b.2)).collect();
     segmen.push(Segment::new(ALAMAT_DESAIN, &data));
+    segmen.push(Segment::new(ALAMAT_GAMBAR, gambar));
     let mut nama: Vec<_> = bagian.iter().map(|b| b.1).collect();
-    nama.push("desain");
+    nama.extend(["desain", "gambar"]);
     let mut k = Kemajuan { kanal, nama, ke: 0, total: 1, persen: 0 };
     f.write_bins_to_flash(&segmen, &mut k).map_err(|e| format!("Penulisan gagal: {e}"))?;
     f.connection().reset().map_err(|e| format!("Tertulis, tetapi board tidak bisa di-reset: {e}"))
 }
 
 #[tauri::command]
-pub async fn unggah(sibuk: State<'_, Sibuk>, papan: String, port: String, desain: String, kanal: Channel<Kabar>) -> Result<(), String> {
+pub async fn unggah(sibuk: State<'_, Sibuk>, papan: String, port: String, desain: String, gambar: String, kanal: Channel<Kabar>) -> Result<(), String> {
+    let gambar = BASE64_STANDARD.decode(gambar).map_err(|e| e.to_string())?;
     if sibuk.0.swap(true, Ordering::SeqCst) {
         return Err("Upload lain masih berjalan.".into());
     }
-    let hasil = tauri::async_runtime::spawn_blocking(move || tulis(&papan, &port, &desain, &kanal)).await;
+    let hasil = tauri::async_runtime::spawn_blocking(move || tulis(&papan, &port, &desain, &gambar, &kanal)).await;
     sibuk.0.store(false, Ordering::SeqCst);
     hasil.map_err(|e| e.to_string())?
 }
@@ -223,6 +241,35 @@ mod uji {
         assert!(periksa(&p, "{").is_err());
     }
 
+    fn paket_kosong() -> Vec<u8> {
+        let mut b = b"DSMG\x01\0\0\0\x10\0\0\0".to_vec();
+        b.extend(crc32fast::hash(&[0; 16]).to_le_bytes());
+        b.extend([0; 16]);
+        b
+    }
+
+    #[test]
+    fn paket_gambar() {
+        let mut b = paket_kosong();
+        assert!(periksa_gambar(&b).is_ok());
+        b[20] = 1;
+        assert!(periksa_gambar(&b).is_err());
+        assert!(periksa_gambar(b"DSMG").is_err());
+    }
+
+    #[test]
+    fn partisi_sesuai() {
+        // Tabel partisi biner: entri 32 byte, alamat di +4, ukuran di +8, nama di +12.
+        for (_, bagian) in FIRMWARE {
+            let cari = |n: &[u8]| {
+                let e = bagian[1].2.chunks(32).find(|e| e[12..].starts_with(n)).unwrap();
+                (u32::from_le_bytes(e[4..8].try_into().unwrap()), u32::from_le_bytes(e[8..12].try_into().unwrap()) as usize)
+            };
+            assert_eq!(cari(b"desain"), (ALAMAT_DESAIN, MAKS_DESAIN + 16));
+            assert_eq!(cari(b"gambar"), (ALAMAT_GAMBAR, MAKS_GAMBAR));
+        }
+    }
+
     /// Menulis ke board sungguhan: DSM_PORT=COM8 DSM_DESAIN=desain.json cargo test -- --ignored
     #[test]
     #[ignore]
@@ -232,6 +279,6 @@ mod uji {
             println!("{b:?}");
             Ok(())
         });
-        tulis("esp32s3-800x480", &std::env::var("DSM_PORT").unwrap(), &desain, &kanal).unwrap();
+        tulis("esp32s3-800x480", &std::env::var("DSM_PORT").unwrap(), &desain, &paket_kosong(), &kanal).unwrap();
     }
 }

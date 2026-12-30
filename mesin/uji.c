@@ -96,7 +96,7 @@ int main(void)
     siapkan();
     gambar_isi();
     ui_init();
-    const char * g = mesin_muat(JSON);
+    const char * g = mesin_muat(JSON, PAKET, sizeof(PAKET));
     if(g) { printf("  mesin menolak: %s\n", g); return 1; }
     if(mesin_jumlah_layar() != N_LAYAR) { printf("  jumlah layar salah\n"); return 1; }
 
@@ -118,7 +118,7 @@ int main(void)
     for(int i = 0; i < 20; i++) {
         lv_scr_load_anim(mesin_layar(N_LAYAR - 1), LV_SCR_LOAD_ANIM_MOVE_LEFT, 300, 0, false);
         maju(100);
-        if(mesin_muat(JSON)) { printf("  muat ulang gagal\n"); gagal++; break; }
+        if(mesin_muat(JSON, PAKET, sizeof(PAKET))) { printf("  muat ulang gagal\n"); gagal++; break; }
         maju(i % 2 ? 400 : 20);
     }
     maju(400);
@@ -126,12 +126,23 @@ int main(void)
     /* Masukan rusak: ditolak, UI lama tetap. */
     static const char * const R[] = {"", "{", "[]", "{\"screens\":[]}", "{\"screens\":[{\"kids\":[{\"type\":\"x\"}]}]}", "{\"screens\":[{\"kids\":[7]}]}"};
     for(unsigned i = 0; i < sizeof(R) / sizeof(R[0]); i++)
-        if(!mesin_muat(R[i]) || indeks(0) != 0) { printf("  masukan rusak %u tidak ditolak\n", i); gagal++; }
+        if(!mesin_muat(R[i], NULL, 0) || indeks(0) != 0) { printf("  masukan rusak %u tidak ditolak\n", i); gagal++; }
+    /* Paket gambar rusak: ditolak tanpa membaca di luar batas. */
+    for(unsigned k = 0; k < 400 && k < sizeof(PAKET); k++) {
+        static uint8_t p[sizeof(PAKET)] __attribute__((aligned(4)));
+        memcpy(p, PAKET, sizeof(p));
+        mesin_muat(JSON, p, k);
+        if(k >= 4 && k < 16) continue; /* versi, panjang, crc diperiksa firmware */
+        p[k] ^= 0xff;
+        mesin_muat(JSON, p, sizeof(p));
+        lv_refr_now(NULL);
+        if(mesin_muat(JSON, PAKET, sizeof(PAKET))) { printf("  paket baik ditolak setelah paket rusak\n"); gagal++; break; }
+    }
     /* Isian hilang tidak boleh menjatuhkan mesin. */
     static const char * const J[] = {"obj","btn","label","slider","sw","cb","bar","arc","spin","led","ta","dd","roller","img","chart","kb"};
     for(unsigned i = 0; i < sizeof(J) / sizeof(J[0]); i++) {
         char t[128]; snprintf(t, sizeof(t), "{\"screens\":[{\"kids\":[{\"type\":\"%s\",\"w\":50,\"h\":50}]}]}", J[i]);
-        if(mesin_muat(t)) { printf("  %s tanpa properti ditolak\n", J[i]); gagal++; }
+        if(mesin_muat(t, NULL, 0)) { printf("  %s tanpa properti ditolak\n", J[i]); gagal++; }
         lv_refr_now(NULL); maju(40);
     }
     printf("  %d layar, %d event (%d pindah layar)\n", N_LAYAR, n_event, n_pindah);

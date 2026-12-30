@@ -16,6 +16,7 @@ body{background:var(--bg);display:grid;place-items:center;font:14px/1.4 system-u
 <body>
 <canvas id="canvas" tabindex="-1"></canvas>
 <div id="st">Memuat LVGL…</div>
+<script src="../../aset/gambar.js"></script>
 <script>
 var st = document.getElementById('st');
 document.getElementById("canvas").addEventListener("contextmenu", function (e) { e.preventDefault(); });
@@ -23,11 +24,23 @@ var ukuran;
 function galat(t) { st.className = 'galat'; st.textContent = t; if (!st.isConnected) document.body.append(st); }
 /* Designer menyimpan proyeknya di localStorage; halaman ini membacanya dari sana. */
 function proyek() {
-  try { return JSON.parse(localStorage.getItem('lvgl-designer-v1')).proj; } catch (e) { return null; }
+  try {
+    var p = JSON.parse(localStorage.getItem('lvgl-designer-v1')).proj;
+    p.img = JSON.parse(localStorage.getItem('lvgl-designer-v1-img')) || {};
+    return p;
+  } catch (e) { return null; }
 }
+function salin(b) { var a = Module._malloc(b.length); Module.HEAPU8.set(b, a); return a; }
+var urutan = 0;
 function tampil(p) {
-  var g = Module.ccall('dsm_muat', 'string', ['string'], [JSON.stringify(p)]);
-  if (g) galat('Desain tidak bisa ditampilkan: ' + g); else { st.remove(); pas(); }
+  var ke = ++urutan;
+  Gambar.piksel(p).catch(function (e) { console.warn(e); return []; }).then(function (d) {
+    if (ke !== urutan) return;  /* sudah ada perubahan yang lebih baru */
+    var q = Object.assign({}, p); delete q.img;
+    var b = Gambar.paket(d, 32), j = salin(new TextEncoder().encode(JSON.stringify(q) + '\0'));
+    var g = Module.ccall('dsm_muat', 'string', ['number', 'number', 'number'], [j, salin(b), b.length]);
+    if (g) galat('Desain tidak bisa ditampilkan: ' + g); else { st.remove(); pas(); }
+  });
 }
 /* Ikut berubah saat desain diedit di tab lain. */
 var tunda;

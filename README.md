@@ -38,6 +38,16 @@ Di Linux pengguna perlu izin port serial: `sudo usermod -aG dialout $USER`,
 lalu masuk ulang. Installer belum ditandatangani, jadi Windows dan macOS akan
 menampilkan peringatan.
 
+## Latar dan gambar
+
+Latar layar bisa berupa warna, gradasi dua warna, atau gambar (PNG, JPG, WebP,
+BMP, GIF tanpa animasi); widget Image memakai gambar yang sama. Gambar ikut
+tersimpan di berkas proyek dan diubah ke RGB565 tepat seukuran pemakaiannya.
+*Simpan kode* menghasilkan `ui_gambar.c` untuk dikompilasi bersama `ui.c`.
+
+Di board, gambar punya partisi sendiri sebesar 6 MB. Satu latar 800x480
+memakai 750 KB. Tema aplikasi dan latar area kerja ada di tombol *Tampilan*.
+
 ## Simulator web (WebAssembly)
 
 Tombol **Jalankan** menampilkan desain dengan LVGL asli di dialog (atau tab

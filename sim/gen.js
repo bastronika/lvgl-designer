@@ -36,9 +36,9 @@ const tolak = m => { throw new Galat(m); };
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const EVS = new Set(D.EV.map(x => x[0]));
 const ANS = new Set(D.AN.map(x => x[0]));
-const TEKS_P = new Set(['text', 'ph', 'opts', 'src', 'pts', 'ta', 'ctype']);
-const BOOL_P = new Set(['auto', 'chk', 'scroll', 'on', 'one', 'hidden']);
-const ANGKA_P = new Set(['val', 'min', 'max', 'pad', 'sel']);
+const TEKS_P = new Set(['text', 'ph', 'opts', 'src', 'pts', 'ta', 'ctype', 'isi', 'lebar', 'satuan', 'tgl', 'bentuk', 'status', 'simbol', 'utara', 'timur', 'selatan', 'barat', 'fase', 'lajurU', 'lajurT', 'lajurS', 'lajurB', 'lampu']);
+const BOOL_P = new Set(['auto', 'chk', 'scroll', 'on', 'one', 'hidden', 'kepala', 'putus', 'panah', 'mendatar', 'zebra', 'arus']);
+const ANGKA_P = new Set(['val', 'min', 'max', 'pad', 'sel', 'bagi', 'des', 'awas', 'langkah', 'kolom', 'tebal', 'digit', 'aktif']);
 
 function warna(v, apa) {
   if (v === '' || v == null) return '';
@@ -140,7 +140,7 @@ function bersihkan(p) {
   });
   let sisa = 200000;
   hasil.logika = daftar(p.logika, 32, 'logika').map((x, i) => {
-    if (!x || !/^[a-z0-9_-]{1,40}\.lua$/i.test(x.nama)) tolak(`logika ${i + 1}: nama berkas tidak sah`);
+    if (!x || !/^(?!ui[_.].*c$)[a-z0-9_-]{1,40}\.(?:lua|c)$/i.test(x.nama)) tolak(`logika ${i + 1}: nama berkas tidak sah`);
     const isi = teks(x.isi, 65536, x.nama);
     if ((sisa -= isi.length) < 0) tolak('logika terlalu panjang');
     return { nama: x.nama, isi };
@@ -169,7 +169,7 @@ function acak(benih) {
         w.x = r(-20, 400); w.y = r(-20, 260);
         if (ya(.6)) { w.w = r(5, 260); w.h = r(5, 180); }
         for (const k of ['text', 'ph']) if (k in p) p[k] = teksAcak();
-        for (const k of ['auto', 'chk', 'scroll', 'on', 'one']) if (k in p) p[k] = ya(.5);
+        for (const k of ['auto', 'chk', 'scroll', 'on', 'one', 'kepala', 'putus', 'panah', 'mendatar', 'zebra', 'arus']) if (k in p) p[k] = ya(.5);
         if (ya(.1)) p.hidden = true;
         if ('val' in p || t === 'chart') { p.min = r(-50, 20); p.max = ya(.1) ? p.min : r(30, 200); }
         if ('val' in p) p.val = r(-80, 250);
@@ -178,6 +178,22 @@ function acak(benih) {
         if ('color' in p) p.color = wrn();
         if ('opts' in p) { p.opts = satu(['A\nB\nC', 'Satu', 'Senin\nSelasa\nRabu\nKamis']); p.sel = r(0, 3); }
         if (t === 'chart') { p.ctype = satu(['line', 'bar']); p.pts = satu(['20,45,30', '', '1.5,,x,-9', ' 10 , 90 ', '5']); }
+        if ('isi' in p) { p.isi = satu(['a|b|c\nd', '', 'Nama|Nilai\nSuhu|26 \u00b0C\n|x\n', 'satu', '|||\n\n"q" \\|%d']); p.lebar = satu(['', '2,1', '0,x,500']); }
+        if ('bagi' in p) { p.bagi = satu([0, 1, 4, 10, 99]); p.awas = satu(['', '', 50, -5, 999]); }
+        if ('des' in p) { p.des = r(-1, 4); p.satuan = satu(['', '%', '\u00b0C']); p.val = satu([p.val, 12.345, -0.04]); }
+        if ('langkah' in p) p.langkah = satu([0, 1, 0.5]);
+        if ('kolom' in p) p.kolom = r(0, 3);
+        const ST = ['padam', 'merah', 'kuning', 'hijau', 'kuning_kedip', 'merah_kedip', 'hijau_kedip', '?'];
+        for (const k of ['status', 'utara', 'timur', 'selatan', 'barat']) if (k in p) p[k] = satu(ST);
+        if ('simbol' in p) p.simbol = satu(['bulat', 'lurus', 'kiri', 'kanan', '?']);
+        if ('lampu' in p) {
+          for (const k of 'UTSB') p['lajur' + k] = satu(['<^ ^ >', '^', '', '<^>', '<^^^^>', '< ^ ^ > > >', ' x  >^ ', '>']);
+          p.lampu = satu(['3,1,3,1', '', '331,4,5,6', '3', ',,3,x', '1234567']); p.aktif = r(-1, 27);
+        }
+        if ('digit' in p) { p.digit = r(0, 5); p.val = satu([-1, 0, 7, 25, 100, 12345]); }
+        if ('fase' in p) { p.fase = satu(['A|H5', '', '|\n\n', 'Nama panjang sekali|H20,K3,M37\nB|M5, h9 ,x3,K\nC', p.fase]); p.val = satu([-1, 0, 12.5, 999]); }
+        if ('bentuk' in p) { p.bentuk = satu(['datar', 'tegak', 'turun', 'naik', '?']); p.tebal = satu([0, 1, 3, 12, 99]); }
+        if ('tgl' in p) p.tgl = satu(['2024-02-29', '2023-02-29', '', '2026-12-31', 'x', '1999-1-5']);
         for (const k of ['bg', 'bc', 'tc', 'ic']) if (ya(.4)) w.s[k] = wrn();
         if (ya(.4)) w.s.opa = satu([0, 128, 255, '90', '']);
         if (ya(.4)) w.s.rad = satu([0, 5, 30, 999]);
@@ -239,7 +255,8 @@ try {
       proj.screens.push({ id: D.uid(), name: 'UTAMA', bg: '', kids: [] }, { id: D.uid(), name: 'utama', bg: '', kids: [] });
       proj.io = [{ id: 'iouji', name: 'uji_io', t: 'ser', min: 0, max: 9 }];
       proj.logika = [{ nama: 'a.lua', isi: `-- "kutip" \\ ??= é\nfunction ganda(n)\n\treturn n * 2\nend\nsaat('uji_io', 'ubah', function(v) tulis('CatatanUji', 'é "' .. ganda(v) .. '" ??= \\\\'); catat(teks('CatatanUji')) end)` },
-        { nama: 'b.lua', isi: `nanti(100, function() atur('uji_io', 4) end)\nnanti(300, function() buka('utama') end)\n` }];
+        { nama: 'b.lua', isi: `nanti(100, function() atur('uji_io', 4) end)\nnanti(300, function() buka('utama') end)\n` },
+        { nama: 'c.c', isi: `// "kutip" \\ ??= é\nint tiga(int n) { return n * 3; }\nvoid setup() {\n\tcatat("c \\"" + String(tiga(4)) + "\\"", '\\n' == 10);\n}\n` }];
     }
     if (mode === 'acak') acak(Number(process.env.BENIH) || 1);
     D.ambil().ver = ver;

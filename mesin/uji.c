@@ -8,6 +8,7 @@
 #include "mesin.h"
 #include "ui_hubungan.h"
 #include "ui_efek.h"
+#include "ui_widget.h"
 #include "logika.h"
 #if LVGL_VERSION_MAJOR >= 9
 #define kirim(o, k) lv_obj_send_event(o, k, indev)
@@ -99,13 +100,15 @@ static int samakan(const char * apa)
 
 /* Gerakkan tiap widget bernilai di kedua sisi dengan cara yang sama. */
 static int n_gerak;
+bool ui_widget_atur_c(lv_obj_t * o, double v);
 static void gerak(lv_obj_t * x, lv_obj_t * y, int v)
 {
     lv_obj_t * o[2] = {y, x};
     int kena = 1;
     for(int c = 0; c < 2; c++) {
         lv_obj_t * p = o[c];
-        if(lv_obj_check_type(p, &lv_slider_class)) lv_slider_set_value(p, v, LV_ANIM_OFF);
+        if(c ? ui_widget_atur_c(p, v % 9) : ui_widget_atur(p, v % 9)) { }
+        else if(lv_obj_check_type(p, &lv_slider_class)) lv_slider_set_value(p, v, LV_ANIM_OFF);
         else if(lv_obj_check_type(p, &lv_arc_class)) lv_arc_set_value(p, v);
         else if(lv_obj_check_type(p, &lv_dropdown_class)) lv_dropdown_set_selected(p, v % 3);
         else if(lv_obj_check_type(p, &lv_roller_class)) lv_roller_set_selected(p, v % 3, LV_ANIM_OFF);
@@ -176,11 +179,12 @@ static void uji_efek(void)
     ui_efek_diam = true;
 }
 
-/* Logika Lua: hasil pada waktu tertentu sudah diketahui. */
+/* Logika: hasil pada waktu tertentu sudah diketahui. */
 static char lapor[512];
 static int n_galat;
 void logika_lapor(bool galat, const char * t) { if(galat) n_galat++; snprintf(lapor, sizeof(lapor), "%s", t); }
 
+static const char * ujung = "lua";
 static const char * lua_coba(const char * isi, const char * isi2)
 {
     static char j[6000], a[2500], b[2500];
@@ -191,9 +195,9 @@ static const char * lua_coba(const char * isi, const char * isi2)
     }
     snprintf(j, sizeof(j), "{\"w\":480,\"h\":320,\"screens\":[{\"id\":\"s1\",\"name\":\"Satu\",\"kids\":[%s,%s,%s,%s]},{\"id\":\"s2\",\"name\":\"Dua\",\"kids\":[]}],"
              "\"io\":[{\"id\":\"i1\",\"name\":\"mode\",\"t\":\"ser\",\"min\":0,\"max\":9},{\"id\":\"i2\",\"name\":\"pintu\",\"t\":\"in\",\"pin\":1}],"
-             "\"hub\":[{\"id\":\"h1\",\"dari\":\"i1\",\"ev\":\"ubah\",\"ke\":\"t\",\"aksi\":\"teks\",\"fmt\":\"m{}\"}],\"logika\":[{\"nama\":\"a.lua\",\"isi\":\"%s\"},{\"nama\":\"b.lua\",\"isi\":\"%s\"}]}",
+             "\"hub\":[{\"id\":\"h1\",\"dari\":\"i1\",\"ev\":\"ubah\",\"ke\":\"t\",\"aksi\":\"teks\",\"fmt\":\"m{}\"}],\"logika\":[{\"nama\":\"a.%s\",\"isi\":\"%s\"},{\"nama\":\"b.lua\",\"isi\":\"%s\"}]}",
              "{\"type\":\"label\",\"id\":\"t\",\"name\":\"T\",\"p\":{\"text\":\"-\"}}", "{\"type\":\"led\",\"id\":\"l\",\"name\":\"Lampu\",\"w\":20,\"h\":20,\"p\":{\"color\":\"#ff0000\",\"on\":false}}",
-             "{\"type\":\"btn\",\"id\":\"b\",\"name\":\"Tombol\",\"w\":80,\"h\":30,\"p\":{\"text\":\"x\"}}", "{\"type\":\"slider\",\"id\":\"g\",\"name\":\"Geser\",\"w\":80,\"h\":10,\"p\":{\"val\":10,\"min\":0,\"max\":100}}", a, b);
+             "{\"type\":\"btn\",\"id\":\"b\",\"name\":\"Tombol\",\"w\":80,\"h\":30,\"p\":{\"text\":\"x\"}}", "{\"type\":\"slider\",\"id\":\"g\",\"name\":\"Geser\",\"w\":80,\"h\":10,\"p\":{\"val\":10,\"min\":0,\"max\":100}}", ujung, a, b);
     lapor[0] = 0; n_galat = 0;
     const char * g = mesin_muat(j, NULL, 0);
     return g ? g : lapor;
@@ -237,6 +241,20 @@ static void uji_logika(void)
     pasti(!logika_periksa("c.lua", "local a = 1") && logika_periksa("c.lua", "if a the") && strstr(logika_periksa("c.lua", "if a the"), "c.lua:1:"), "logika: periksa");
     for(int i = 0; i < 30; i++) { lua_coba("jalankan(function() while true do tunggu(7) end end) setiap(10, function() tulis('T', teks('T')) end)", "henti(jalankan(function() end))"); maju(60); if(n_galat) { gagal++; break; } }
     lua_coba("", ""); pasti(!n_galat, "logika: berkas kosong");
+    /* gaya C, berbagi fungsi dan variabel dengan berkas Lua */
+    ujung = "c";
+    lua_coba("struct Fase { String nama; int lama; };\nFase FASE[] = {{\"satu\", 1000}, {\"dua\", 500}};\nint ke = 0;\nvoid warnai(int n) { gaya(\"T\", {.tc = \"#ff0000\", .font = 14}); atur(\"mode\", n); atur(\"Lampu\", n == 2); }\n"
+             "void naik(float v) { if (v > 50) buka(\"Dua\"); }\nvoid setup() { saat(\"Tombol\", \"klik\", []() { tulis(\"T\", \"klik \" + String(nilai(\"mode\"))); }); saat(\"Geser\", \"ubah\", naik); }\n"
+             "void loop() { warnai(ke + 1); tunggu(FASE[ke].lama); ke = (ke + 1) % panjang(FASE); }", "nanti(1200, function() catat(ke, FASE[ke].nama) end)");
+    maju(40); pasti(!strcmp(TEKS_T, "m1") && !NYALA, "gaya C: langkah pertama");
+    maju(1000); pasti(!strcmp(TEKS_T, "m2") && NYALA, "gaya C: langkah kedua");
+    kirim(ANAK(2), LV_EVENT_CLICKED); pasti(!strcmp(TEKS_T, "klik 2"), "gaya C: klik");
+    maju(300); pasti(!strcmp(lapor, "1 dua"), lapor);
+    lv_slider_set_value(ANAK(3), 80, LV_ANIM_OFF); kirim(ANAK(3), LV_EVENT_VALUE_CHANGED);
+    pasti(lv_scr_act() == mesin_layar(1) && logika_jalan() && !n_galat, "gaya C: buka layar");
+    galat_lua("int a = 1\nint b;", "a.c:1:"); galat_lua("int a[2];\natur(\"mode\", a[2]);", "a.c:2:"); galat_lua("void setup() {\n  while (true) { }\n}", "terlalu lama");
+    ujung = "lua";
+    lua_coba("", "");
 }
 
 /* Perilaku hubungan dengan hasil yang sudah diketahui. */
@@ -365,7 +383,7 @@ int main(void)
         if(mesin_muat(JSON, PAKET, sizeof(PAKET))) { printf("  paket baik ditolak setelah paket rusak\n"); gagal++; break; }
     }
     /* Isian hilang tidak boleh menjatuhkan mesin. */
-    static const char * const J[] = {"obj","btn","label","slider","sw","cb","bar","arc","spin","led","ta","dd","roller","img","chart","kb"};
+    static const char * const J[] = {"obj","btn","label","slider","sw","cb","bar","arc","spin","led","ta","dd","roller","img","chart","kb","jarum","tabel","garis","qr","angka","kal","grup","sinyal","pejalan","mundur","simpang","fase","denah"};
     for(unsigned i = 0; i < sizeof(J) / sizeof(J[0]); i++) {
         char t[128]; snprintf(t, sizeof(t), "{\"screens\":[{\"kids\":[{\"type\":\"%s\",\"w\":50,\"h\":50}]}]}", J[i]);
         if(mesin_muat(t, NULL, 0)) { printf("  %s tanpa properti ditolak\n", J[i]); gagal++; }

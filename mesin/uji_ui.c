@@ -12,6 +12,15 @@
 #define ui_hub_teks ui_hub_teks_c
 #define ui_hub_baca_teks ui_hub_baca_teks_c
 #define ui_hub_pemantau ui_hub_pemantau_c
+#define ui_widget_buat ui_widget_buat_c
+#define ui_widget_segarkan ui_widget_segarkan_c
+#define ui_widget_nilai ui_widget_nilai_c
+#define ui_widget_rentang ui_widget_rentang_c
+#define ui_widget_atur ui_widget_atur_c
+#define ui_widget_teks ui_widget_teks_c
+#define ui_widget_tulis ui_widget_tulis_c
+#define ui_widget_sel ui_widget_sel_c
+#define ui_widget_ada ui_widget_ada_c
 #include "ui_hubungan.c"
 #define ui_efek_mulai ui_efek_mulai_c
 #define ui_efek_lepas ui_efek_lepas_c

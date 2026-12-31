@@ -16,12 +16,25 @@ INTI = ("lzio lctype lopcodes lmem lundump ldump lstate lgc llex lcode lparser l
         "lauxlib lbaselib lmathlib lstrlib ltablib").split()
 
 
+def bantu():
+    """gaya_c_lua.h: gaya_c.lua sebagai teks C tanpa komentar dan lekukan."""
+    baris = [b.strip() for b in (DIR / "gaya_c.lua").read_text(encoding="utf-8").splitlines()]
+    isi = "/* Dibuat dari gaya_c.lua oleh gabung.py; jangan diubah. */\nstatic const char GAYA_C_LUA[] =\n" + "\n".join(
+        '"%s\\n"' % ("" if b.startswith("--") else b.replace("\\", "\\\\").replace('"', '\\"')) for b in baris) + ";\n"
+    p = DIR / "gaya_c_lua.h"
+    if not p.exists() or p.read_text(encoding="utf-8") != isi:
+        p.write_text(isi, encoding="utf-8", newline="\n")
+
+
 def gabung():
+    bantu()
     sudah = set()
 
     def isi(p):
         def ganti(m):
             nama = m.group(1)
+            if nama in ("gaya_c.h", "gaya_c_lua.h"):
+                return isi(DIR / nama)
             if not (LUA / nama).exists():
                 return m.group(0)
             if nama in sudah:

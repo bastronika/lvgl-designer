@@ -24,19 +24,43 @@ static void flush(lv_display_t *d, const lv_area_t *a, uint8_t *px)
     lv_display_flush_ready(d);
 }
 
+#ifdef PAKAI_CH422G
+/* CH422G: alamat 0x24 mengatur arah, 0x38 mengisi keluaran EXIO0-EXIO7. EXIO5 dibiarkan 0:
+ * 1 memindahkan jalur USB ke CAN. EXIO4 (pilih kartu SD) 1 = kartu tidak dipakai. */
+enum { EX_SENTUH = 1 << 1, EX_BACKLIGHT = 1 << 2, EX_LAYAR = 1 << 3, EX_SD = 1 << 4 };
+static uint8_t ex_isi = EX_SENTUH | EX_LAYAR | EX_SD;
+
+static bool ex_kirim(uint8_t alamat, uint8_t isi)
+{
+    Wire.beginTransmission(alamat);
+    Wire.write(isi);
+    return Wire.endTransmission() == 0;
+}
+static bool ex_tulis(uint8_t bit, bool nyala)
+{
+    ex_isi = nyala ? ex_isi | bit : ex_isi & ~bit;
+    return ex_kirim(0x38, ex_isi);
+}
+#endif
+
 bool layar_siapkan()
 {
+#ifdef PAKAI_CH422G
+    Wire.begin(PIN_SENTUH_SDA, PIN_SENTUH_SCL);
+    if (!ex_kirim(0x24, 0x01) || !ex_tulis(EX_LAYAR, false))
+        Serial.println("GALAT: chip CH422G tidak menjawab; periksa jenis board yang dipilih saat upload");
+    delay(10);
+    ex_tulis(EX_LAYAR, true);
+    delay(100);
+#endif
     auto *bus = new Arduino_ESP32RGBPanel(
         GFX_NOT_DEFINED, GFX_NOT_DEFINED, GFX_NOT_DEFINED,
-        41 /* DE */, 40 /* VSYNC */, 39 /* HSYNC */, 42 /* PCLK */,
-        14, 21, 47, 48, 45 /* R0..R4 */,
-        9, 46, 3, 8, 16, 1 /* G0..G5 */,
-        15, 7, 6, 5, 4 /* B0..B4 */);
+        PIN_RGB);
     auto *gfx = new Arduino_RPi_DPI_RGBPanel(
         bus,
-        LEBAR, 0 /* hsync_polarity */, 210 /* front */, 30 /* pulse */, 16 /* back */,
-        TINGGI, 0 /* vsync_polarity */, 22 /* front */, 13 /* pulse */, 10 /* back */,
-        1 /* pclk_active_neg */, 16000000, true /* auto_flush */);
+        LEBAR, DATAR_RGB,
+        TINGGI, TEGAK_RGB,
+        PCLK_TURUN, 16000000, true /* auto_flush */);
     gfx->begin();
     fb = gfx->getFramebuffer();
     if (!fb) {
@@ -82,13 +106,36 @@ static void sentuh_ke_lvgl(lv_indev_t *, lv_indev_data_t *data)
 
 void sentuh_siapkan()
 {
+#if PIN_SENTUH_RST >= 0
     pinMode(PIN_SENTUH_RST, OUTPUT);
     digitalWrite(PIN_SENTUH_RST, LOW);
     delay(10);
     digitalWrite(PIN_SENTUH_RST, HIGH);
     delay(10);
+#endif
+#ifdef PAKAI_CH422G
+    /* Pin INT rendah selama reset memilih alamat 0x5D. */
+    pinMode(PIN_SENTUH_INT, OUTPUT);
+    digitalWrite(PIN_SENTUH_INT, LOW);
+    delay(10);
+    ex_tulis(EX_SENTUH, false);
+    delay(100);
+    ex_tulis(EX_SENTUH, true);
+    delay(200);
+    pinMode(PIN_SENTUH_INT, INPUT);
+#endif
     Wire.begin(PIN_SENTUH_SDA, PIN_SENTUH_SCL);
-    gt.begin();
+    uint8_t alamat = GT911_ADDR1;
+#if PIN_SENTUH_RST < 0
+    /* Tanpa pin reset, alamatnya ditentukan board. */
+    Wire.beginTransmission(GT911_ADDR1);
+    if (Wire.endTransmission() != 0) {
+        Wire.beginTransmission(GT911_ADDR2);
+        if (Wire.endTransmission() == 0) alamat = GT911_ADDR2;
+        else Serial.println("GALAT: chip sentuh GT911 tidak menjawab");
+    }
+#endif
+    gt.begin(alamat);
     gt.setRotation(ROTATION_NORMAL);
     Wire.setTimeOut(10); /* bus macet tidak boleh menahan render */
 
@@ -119,24 +166,37 @@ void sentuh_baca()
 static uint32_t terang = TERANG_AWAL;
 static bool backlight_siap;
 
+static void backlight_atur()
+{
+    if (!backlight_siap) return;
+#ifdef PIN_BACKLIGHT
+    ledcWrite(0, terang);
+#else
+    ex_tulis(EX_BACKLIGHT, terang > 0);
+#endif
+}
+
 void backlight_nyalakan()
 {
-    ledcSetup(0, 300, 8);
+#ifdef PIN_BACKLIGHT
+    ledcSetup(0, FREK_BACKLIGHT, 8);
     ledcAttachPin(PIN_BACKLIGHT, 0);
-    ledcWrite(0, terang);
+#endif
     backlight_siap = true;
+    backlight_atur();
 }
 
 /* ---------- dipakai ui_io.cpp ---------- */
 extern "C" void ui_backlight(float persen)
 {
     terang = (uint32_t)(persen * 255 / 100 + 0.5f);
-    if (backlight_siap) ledcWrite(0, terang);
+    backlight_atur();
 }
 
 /* Sama dengan "pin" dan "pin_masuk" di aset/papan.json. Pin lain dipakai layar,
  * sentuh, flash, PSRAM, atau USB serial. */
 extern "C" bool ui_io_pin_boleh(int pin, bool keluaran)
 {
-    return (pin >= 10 && pin <= 13) || pin == 17 || pin == 18 || (pin == 0 && !keluaran);
+    (void)keluaran;
+    return PIN_BOLEH(pin, keluaran);
 }

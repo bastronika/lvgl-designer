@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Uji ekspor kode C: tiap berkas dikompilasi sendiri-sendiri dengan peringatan sebagai
-galat, lalu desain berlogika Lua di-link dari berkas ekspornya saja dan dijalankan.
+galat, lalu desain berlogika di-link dari berkas ekspornya saja dan dijalankan.
 
     python mesin/uji_kode.py
 """
@@ -49,7 +49,7 @@ int main(void)
 #endif
     ui_init();
     for(int i = 0; i < 100; i++) { waktu += 5; lv_timer_handler(); }
-    const char * harus = "\xc3\xa9 \"8\" ?\?= \\\n";
+    const char * harus = "c \"12\" true\n\xc3\xa9 \"8\" ?\?= \\\n";
     if(strcmp(hasil, harus) || lv_scr_act() != ui_utama) { printf("hasil '%s', seharusnya '%s'\n", hasil, harus); return 1; }
     return 0;
 }
@@ -61,8 +61,8 @@ def uji(tugas):
     d = Path(kerja) / (mode + v)
     d.mkdir()
     subprocess.run([NODE, str(SIM / "gen.js"), mode, v, str(d)], check=True, stdout=subprocess.DEVNULL)
-    aset = ["ui_hubungan.c", "ui_efek.c"]
-    for n in aset + ["ui_hubungan.h", "ui_efek.h"]:
+    aset = ["ui_hubungan.c", "ui_efek.c", "ui_widget.c"]
+    for n in aset + ["ui_hubungan.h", "ui_efek.h", "ui_widget.h"]:
         shutil.copy(str(AKAR / "aset" / n), str(d))
     shutil.copy(str(AKAR / "mesin" / "logika.h"), str(d))
     buatan = [p for p in sorted(d.glob("ui*.c")) if p.name not in aset + ["ui_semua.c"]]

@@ -1,51 +1,8 @@
 // Uji editor logika di peramban sungguhan: mengetik, saran, lekukan, pencarian, galat, simulator, undo.
 //   node web/uji_editor.mjs [folder foto]
-// Butuh web/siapkan.py sudah pernah dijalankan dan Edge atau Chrome. Peramban memakai profil sementara.
-import { spawn } from 'node:child_process';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { uji } from './uji_peramban.mjs';
 
-const akar = path.dirname(path.dirname(fileURLToPath(import.meta.url))), foto = process.argv[2];
-const P = 8871, C = 9471, tidur = ms => new Promise(r => setTimeout(r, ms));
-const peramban = [process.env.PERAMBAN, 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/usr/bin/chromium', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(p => p && fs.existsSync(p));
-if (!peramban) { console.error('Edge atau Chrome tidak ditemukan; isi PERAMBAN'); process.exit(2); }
-const profil = fs.mkdtempSync(path.join(os.tmpdir(), 'uji-editor-'));
-const server = spawn(process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3'), [path.join(akar, 'web/server.py')], { env: { ...process.env, LVGL_PORT: P, LVGL_HOST: '127.0.0.1' }, stdio: 'ignore' });
-const br = spawn(peramban, ['--headless=new', '--remote-debugging-port=' + C, '--user-data-dir=' + profil, '--no-first-run', '--window-size=1440,900', '--force-color-profile=srgb', 'about:blank'], { stdio: 'ignore' });
-let gagal = 0, ws;
-const galatJs = [];
-const pasti = (y, n, x = '') => { console.log((y ? 'ok     ' : 'GAGAL  ') + n + (y ? '' : '  ' + x)); if (!y) gagal++; };
-try {
-  let t;
-  for (let i = 0; i < 100 && !t; i++) { await tidur(100); t = await fetch(`http://127.0.0.1:${C}/json`).then(r => r.json()).then(l => l.find(x => x.type === 'page'), () => null); }
-  for (let i = 0; i < 100; i++) { if (await fetch(`http://127.0.0.1:${P}/`).then(r => r.ok, () => false)) break; await tidur(100); }
-  ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise(r => ws.onopen = r);
-  let id = 0; const tunggu = new Map(), galat = galatJs;
-  ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id) { tunggu.get(m.id)(m); tunggu.delete(m.id); } if (m.method === 'Runtime.exceptionThrown') galat.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text); };
-  const cdp = (method, params = {}) => new Promise(r => { tunggu.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
-  const js = async k => { const r = (await cdp('Runtime.evaluate', { expression: k, awaitPromise: true, returnByValue: true })).result; if (r.exceptionDetails) throw Error(r.exceptionDetails.exception?.description + '\n' + k); return r.result.value; };
-  const sampai = async (k, ms = 8000) => { for (const t0 = Date.now(); Date.now() - t0 < ms;) { if (await js(k)) return true; await tidur(50); } return false; };
-  const KODE = { Enter: 13, Tab: 9, Escape: 27, ArrowDown: 40, ArrowUp: 38, Home: 36, End: 35, Backspace: 8, ' ': 32, '/': 191 };
-  const tekan = async (key, mod = 0) => {
-    const o = { key, modifiers: mod, windowsVirtualKeyCode: KODE[key] || key.toUpperCase().charCodeAt(0), code: key === ' ' ? 'Space' : key === '/' ? 'Slash' : key.length === 1 ? 'Key' + key.toUpperCase() : key };
-    if (mod === 0 && key === 'Enter') o.text = '\r';
-    if (mod === 2 && key === 'z') o.commands = ['undo'];
-    if (mod === 2 && key === 'a') o.commands = ['selectAll'];
-    await cdp('Input.dispatchKeyEvent', { type: o.text ? 'keyDown' : 'rawKeyDown', ...o }); await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...o, text: undefined, commands: undefined });
-  };
-  /* Huruf dikirim sebagai tombol penuh supaya penangan keydown ikut berjalan. */
-  const tulis = async s => { for (const c of s) { if (c === '\n') { await tekan('Enter'); continue; } const o = { key: c, text: c, windowsVirtualKeyCode: 0 }; await cdp('Input.dispatchKeyEvent', { type: 'keyDown', ...o }); await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: c }); } };
-  const potret = async n => { if (foto) { fs.mkdirSync(foto, { recursive: true }); fs.writeFileSync(path.join(foto, n + '.png'), Buffer.from((await cdp('Page.captureScreenshot')).result.data, 'base64')); } };
-  const klik = s => js(`document.querySelector(${JSON.stringify(s)}).click()`);
-  const isi = () => js(`document.querySelector('.kd-ed textarea').value`), ED = `document.querySelector('.kd-ed textarea')`;
-  const log = () => js(`document.querySelector('.kd-isi').innerText`);
-  const ganti = async s => { await js(`${ED}.focus()`); await tekan('a', 2); await cdp('Input.insertText', { text: s }); };
-
-  await cdp('Runtime.enable'); await cdp('Page.enable');
-  await cdp('Page.navigate', { url: `http://127.0.0.1:${P}/` });
-  await sampai(`document.getElementById('kd')&&document.querySelectorAll('.w').length>0`);
+await uji(0, async ({ cdp, js, sampai, tekan, tulis, potret, klik, isi, ED, log, ganti, pasti, tidur }) => {
   await klik('#kd'); pasti(await sampai(`document.querySelectorAll('.kd-kiri [data-b]').length>4`), 'ruang kerja terbuka');
   const berkas = await js(`[...document.querySelectorAll('.kd-kiri [data-b]')].map(b=>b.dataset.b).join()`);
   pasti(/ui\.c/.test(berkas) && /ui_layar_/.test(berkas) && /ui_tabel\.c|ui\.h/.test(berkas), 'kode C per layar', berkas);
@@ -54,7 +11,7 @@ try {
   pasti(await js(`${ED}.readOnly&&${ED}.value.includes('_screen_init')`), 'kode C hanya bisa dibaca');
 
   const tambah = async (t, n) => { await klik('[data-a=baru]'); await js(`(()=>{const d=[...document.querySelectorAll('dialog[open]')].at(-1),s=d.querySelector('select'),i=d.querySelector('input');s.value='${t}';s.onchange();if('${n}')i.value='${n}';d.querySelector('[data-d=y]').click()})()`); await tidur(250); };
-  await tambah('kosong', 'coba');
+  await tambah('kosong', 'coba.lua');
   pasti(await js(`document.activeElement===${ED}`) && await js(`document.querySelector('.kd-kiri .on').dataset.b`) === 'coba.lua', 'berkas baru siap diketik');
   const label = await js(`(()=>{const p=JSON.parse(localStorage.getItem('lvgl-designer-v1')).proj;let r;const j=l=>l.forEach(w=>{if(!r&&w.type==='label')r=w.name;if(w.kids)j(w.kids)});p.screens.forEach(s=>j(s.kids));return r})()`);
   await tulis('if 1 > 0 then\ncatat("ya")');
@@ -74,7 +31,7 @@ try {
   await ganti(`atur('TidakAda', 1)`); pasti(await sampai(`document.querySelector('.kd-info button').innerText.includes("bernama 'TidakAda'")`), 'nama yang tidak ada diperingatkan');
 
   await ganti(`n = 0\nsetiap(100, function()\n  n = n + 1\n  tulis('${label}', 'ke ' .. n)\n  if n == 3 then catat('tiga', n) end\nend)\n`);
-  await tambah('kosong', 'kedua'); await ganti(`nanti(900, function()\n  local x = nil\n  catat(n > 3, x + 1)\nend)`);
+  await tambah('kosong', 'kedua.lua'); await ganti(`nanti(900, function()\n  local x = nil\n  catat(n > 3, x + 1)\nend)`);
   await sampai(`document.querySelector('.kd-info button').innerText.includes('Tidak ada')`); await tekan('Enter', 2);
   pasti(await sampai(`document.querySelector('.kd-isi').innerText.includes('kedua.lua:3')`, 20000), 'galat saat berjalan masuk catatan', await log());
   const l = await log(); pasti(/tiga 3/.test(l) && /menghitung dengan nilai nil/.test(l), 'catatan simulator', l); await potret('jalan');
@@ -90,20 +47,34 @@ try {
   await klik('[data-a=hapus]'); await tidur(300); await klik('#undo'); await tidur(300); pasti(await js(`!!document.querySelector('.kd-kiri [data-b="kedua.lua"]')`), 'hapus lalu undo');
   await js(`document.querySelector('.kd-kiri [data-b="kedua.lua"]').click()`); await klik('[data-a=hapus]');
 
-  for (const [t, n] of [['fase', 'urutan'], ['mode', 'mode'], ['aman', 'aman']]) await tambah(t, n);
+  for (const [t, n] of [['fase', 'urutan.lua'], ['mode', 'mode.lua'], ['aman', 'aman.lua']]) await tambah(t, n);
   await sampai(`document.querySelector('.kd-info button').innerText.includes('Tidak ada')`, 1500);
   pasti(await js(`document.querySelector('.kd-kiri [data-b]').dataset.b`) === 'aman.lua', 'pengaman dijalankan pertama'); await potret('templat');
   await js(`[...document.querySelectorAll('.kd-kiri [data-b]')].map(b=>b.dataset.b).filter(b=>b.endsWith('.lua')).length`).then(n => pasti(n >= 4, 'templat ditambahkan', n));
-  await klik('.kd-kanan [data-t=perintah]'); await potret('perintah'); await klik('.kd-kanan [data-t=nama]'); pasti(await js(`document.querySelectorAll('.kd-bantu [data-n]').length`) > 3, 'daftar nama');
+
+  /* gaya C */
+  while (await js(`(()=>{const b=document.querySelector('.kd-kiri [data-b$=".lua"]');b?.click();return !!b})()`)) { await klik('[data-a=hapus]'); await tidur(250); }
+  await tambah('kosong', 'ketik'); pasti(await js(`document.querySelector('.kd-kiri .on').dataset.b`) === 'ketik.c', 'berkas baru bergaya C');
+  await tulis('void setup() {\nif (1 > 0) {\ncatat("ya");'); pasti(await isi() === 'void setup() {\n  if (1 > 0) {\n    catat("ya");\n  }\n}', 'C: lekukan dan penutup', JSON.stringify(await isi()));
+  await ganti(''); await tulis('setiap(100, []() {\n'); pasti(await isi() === 'setiap(100, []() {\n  \n});', 'C: penutup fungsi di dalam kurung', JSON.stringify(await isi()));
+  await ganti(''); await tulis('struct A {\nint n;'); pasti(await isi() === 'struct A {\n  int n;\n};', 'C: penutup struct', JSON.stringify(await isi()));
+  await ganti(''); await tulis('while (true) {\ntunggu(5);\n'); await tekan('Delete'); await tulis('}'); pasti(/^while \(true\) \{\n  tunggu\(5\);\n\}/.test(await isi()), 'C: } mundur sendiri', JSON.stringify(await isi()));
+  await ganti('int a = 1;\nint b = 2;'); await tekan('a', 2); await tekan('/', 2); pasti(await isi() === '// int a = 1;\n// int b = 2;', 'C: komentar', await isi()); await tekan('/', 2); pasti(await isi() === 'int a = 1;\nint b = 2;', 'C: buka komentar', await isi());
+  await ganti(''); await tulis('jal'); await tekan('Tab'); pasti(await isi() === 'jalankan()', 'C: saran', await isi());
+  await ganti(''); await tulis(`tulis("${label.slice(0, 2)}`); await tidur(100); await tekan('Enter'); pasti((await isi()).includes(label), 'C: saran nama widget', await isi());
+  await ganti('int a = 1;\nif (a = 2) {\n}\n'); pasti(await sampai(`document.querySelector('.kd-info button').innerText.includes('ketik.c:2')&&document.querySelector('.kd-info button').innerText.includes("pakai '=='")`), 'C: kesalahan tulisan terlihat', await js(`document.querySelector('.kd-info button').innerText`)); await potret('c-salah');
+  await ganti('atur("TidakAda", 1);'); pasti(await sampai(`document.querySelector('.kd-info button').innerText.includes("bernama 'TidakAda'")`), 'C: nama yang tidak ada diperingatkan');
+  await ganti(`int n = 0;\nvoid hitung() {\n  n++;\n  tulis("${label}", "ke " + String(n));\n  if (n == 3) catat("tiga", n / 2);\n}\nvoid setup() {\n  setiap(100, hitung);\n  tunggu(900);\n  int kosong[2];\n  catat(n > 3, kosong[n]);\n}\n`);
+  await sampai(`document.querySelector('.kd-info button').innerText.includes('Tidak ada')`); pasti(await sampai(`[...document.querySelectorAll('.kd-kiri .kd-f span')].map(x=>x.innerText).join()==='hitung,setup'`), 'C: daftar fungsi');
+  await tekan('Enter', 2); pasti(await sampai(`document.querySelector('.kd-isi').innerText.includes('ketik.c:11')`, 20000), 'C: galat saat berjalan', await log()); const lc = await log(); pasti(/tiga 1/.test(lc) && /di luar larik/.test(lc), 'C: catatan simulator', lc); await potret('c-jalan');
+  await klik('[data-a=hapus]');
+  for (const [t, n] of [['kosong', 'coba.lua'], ['fase', 'urutan2'], ['mode', 'mode2'], ['aman', 'aman2']]) await tambah(t, n);
+  await tidur(600); pasti(await sampai(`document.querySelector('.kd-info button').innerText.includes('Tidak ada')&&!document.querySelector('.kd-kiri [data-b$=".c"] em.g')`), 'C: templat tanpa kesalahan', await js(`document.querySelector('.kd-info button').innerText`));
+  await js(`document.querySelector('.kd-kiri [data-b="urutan2.c"]').click()`); await tekan('Enter', 2); pasti(await sampai(`document.querySelector('.kd-isi').innerText.includes('fase 0 Hijau')`, 20000), 'C: templat berjalan', await log()); await potret('c-templat');
+  await klik('.kd-kanan [data-t=perintah]'); pasti(await js(`document.querySelector('.kd-bantu').innerText.includes('[]() {')`), 'C: bantuan memakai gaya C'); await potret('perintah'); await klik('.kd-kanan [data-t=nama]'); pasti(await js(`document.querySelectorAll('.kd-bantu [data-n]').length`) > 3, 'daftar nama');
   await klik('#kd'); await sampai(`document.querySelector('#kode').hidden`); await tidur(400);
   const disimpan = await js(`JSON.parse(localStorage.getItem('lvgl-designer-v1')).proj.logika.map(l=>l.nama).join()`); pasti(disimpan.includes('coba.lua'), 'tersimpan otomatis', disimpan);
   await cdp('Page.reload'); await tidur(500); await sampai(`document.getElementById('kd')&&document.querySelectorAll('.w').length>0`);
   await klik('#kd'); pasti(await sampai(`!!document.querySelector('.kd-kiri [data-b="coba.lua"]')`), 'kembali setelah dimuat ulang');
-  pasti(!galat.length, 'tanpa galat skrip', galat.join('\n').slice(0, 600));
-} catch (e) { console.log('GAGAL  ' + e.stack, galatJs.join('\n').slice(0, 800)); gagal++; }
-finally {
-  ws?.close(); br.kill(); server.kill(); await tidur(500);
-  try { fs.rmSync(profil, { recursive: true, force: true }); } catch (e) { /* peramban belum sempat menutup berkasnya */ }
-}
-console.log(gagal ? gagal + ' GAGAL' : 'SEMUA LULUS');
-process.exit(gagal ? 1 : 0);
+
+});

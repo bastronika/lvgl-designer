@@ -5,6 +5,7 @@
 #include "cJSON.h"
 #include "ui_hubungan.h"
 #include "ui_efek.h"
+#include "ui_widget.h"
 #include "logika.h"
 #if LVGL_VERSION_MAJOR >= 9
 #include "src/display/lv_display_private.h" /* prev_scr, lihat mesin_muat() */
@@ -42,6 +43,36 @@ typedef struct { ui_efek_t * e; lv_obj_t ** o; int n; } efek_t;
 static efek_t efek;
 
 /* ---------- pembacaan JSON ---------- */
+/* Ribuan potongan kecil JSON diambil dari beberapa blok besar dan dibuang sekaligus:
+ * jauh lebih cepat daripada malloc() dan free() satu per satu, terutama di PSRAM. */
+#define ISI_BLOK 65536
+typedef struct blok { struct blok * lanjut; size_t pakai, isi; } blok_t;
+static blok_t * blok;
+static void * blok_ambil(size_t n)
+{
+    n = (n + 7) & ~(size_t)7;
+    if(!blok || blok->isi - blok->pakai < n) {
+        size_t isi = n > ISI_BLOK ? n : ISI_BLOK;
+        blok_t * b = malloc(sizeof(blok_t) + 8 + isi);
+        if(!b) return NULL;
+        b->lanjut = blok; b->pakai = 0; b->isi = isi;
+        blok = b;
+    }
+    uint8_t * p = (uint8_t *)(((uintptr_t)(blok + 1) + 7) & ~(uintptr_t)7) + blok->pakai;
+    blok->pakai += n;
+    return p;
+}
+static void blok_diam(void * p) { (void)p; }
+static void blok_buang(void) { while(blok) { blok_t * b = blok; blok = b->lanjut; free(b); } }
+static cJSON * baca_json(const char * json)
+{
+    cJSON_Hooks h = {blok_ambil, blok_diam};
+    cJSON_InitHooks(&h);
+    cJSON * akar = cJSON_Parse(json);
+    cJSON_InitHooks(NULL);
+    return akar;
+}
+
 static const cJSON * ambil(const cJSON * o, const char * k) { return cJSON_GetObjectItemCaseSensitive(o, k); }
 
 static const char * teks(const cJSON * o, const char * k)
@@ -211,7 +242,8 @@ static void pasang_event(lv_obj_t * o, const cJSON * e)
 /* ---------- widget ---------- */
 static void grafik(lv_obj_t * o, const cJSON * p, const char * ic)
 {
-    /* Sama dengan split(',').map(Number): bagian kosong = 0, bukan angka = dilewati. */
+    /* Sama dengan titikGrafik() di index.html: bagian kosong = 0, "-" = titik yang belum
+     * terisi, bukan angka = dilewati. */
     const char * s = teks(p, "pts");
     int n = 0;
     for(int tahap = 0; tahap < 2; tahap++) {
@@ -227,10 +259,11 @@ static void grafik(lv_obj_t * o, const cJSON * p, const char * ic)
         for(const char * q = s;; q++) {
             char * akhir;
             double d = strtod(q, &akhir);
-            if(akhir == q) d = 0;
+            bool belum = akhir == q && *q == '-';
+            if(akhir == q) { d = 0; akhir += belum; }
             akhir += strspn(akhir, " \t\r\n");
             if(*akhir == ',' || !*akhir) {
-                if(tahap) lv_chart_set_next_value(o, seri, batasi(d));
+                if(tahap) lv_chart_set_next_value(o, seri, belum ? LV_CHART_POINT_NONE : batasi(d));
                 else n++;
             }
             q = strchr(akhir, ',');
@@ -243,9 +276,60 @@ static void grafik(lv_obj_t * o, const cJSON * p, const char * ic)
  * (mis. textarea satu baris) mengubah tinggi lagi. */
 static void ukuran(lv_obj_t * o, const cJSON * w, bool isi)
 {
+    /* Tampilannya dihitung ulang sekali di widget(), bukan sekali per isian gaya. */
+    lv_obj_enable_style_refresh(false);
     lv_obj_set_pos(o, angka(w, "x"), angka(w, "y"));
     if(isi) lv_obj_set_size(o, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     else lv_obj_set_size(o, angka(w, "w"), angka(w, "h"));
+}
+
+static double pecahan(const cJSON * o, const char * k)
+{
+    const cJSON * v = ambil(o, k);
+    double d = cJSON_IsNumber(v) ? v->valuedouble : cJSON_IsString(v) ? strtod(v->valuestring, NULL) : cJSON_IsTrue(v);
+    return d > 1e6 ? 1e6 : d < -1e6 ? -1e6 : d == d ? d : 0;
+}
+
+static int cari(const char * v, const char * const * d, int n)
+{
+    for(int i = 0; i < n; i++) if(strcmp(v, d[i]) == 0) return i;
+    return -1;
+}
+#define CARI(v, d) cari(v, d, sizeof(d) / sizeof(d[0]))
+#define PILIH(v, d) (CARI(v, d) + 1)
+
+/* Widget dari ui_widget.c; urutannya sama dengan ui_widget_jenis_t. */
+static const char * const TAMBAHAN[] = {"jarum", "tabel", "garis", "qr", "angka", "kal", "grup", "sinyal", "pejalan", "mundur", "simpang", "fase", "denah"};
+static lv_obj_t * tambahan(int jenis, lv_obj_t * induk, const cJSON * p)
+{
+    static const char * const BENTUK[] = {"datar", "tegak", "turun", "naik"}, * const SIMBOL[] = {"bulat", "lurus", "kiri", "kanan"},
+        * const STATUS[] = {"padam", "merah", "kuning", "hijau", "kuning_kedip", "merah_kedip", "hijau_kedip"}, * const LENGAN[] = {"utara", "timur", "selatan", "barat"};
+    char lengan[5] = "----", lajur[160];
+    ui_widget_t u = {0};
+    int b = CARI(teks(p, "bentuk"), BENTUK);
+    u.jenis = jenis;
+    u.nilai = pecahan(p, jenis == UI_GRUP ? "sel" : "val");
+    u.min = pecahan(p, "min"); u.max = pecahan(p, "max"); u.langkah = pecahan(p, "langkah");
+    u.ada_awas = !kosong(p, "awas"); u.awas = pecahan(p, "awas");
+    u.des = angka(p, "des"); u.bagi = angka(p, "bagi"); u.kolom = angka(p, "kolom");
+    u.bentuk = b < 0 ? 0 : b; u.tebal = angka(p, "tebal"); u.putus = benar(p, "putus"); u.panah = benar(p, "panah");
+    u.kepala = benar(p, "kepala"); u.satuan = teks(p, "satuan"); u.lebar = teks(p, "lebar");
+    u.teks = teks(p, jenis == UI_TABEL ? "isi" : jenis == UI_QR ? "text" : jenis == UI_KALENDER ? "tgl" : "opts");
+    if(jenis == UI_SINYAL || jenis == UI_PEJALAN) {
+        int l = CARI(teks(p, "simbol"), SIMBOL), v = CARI(teks(p, "status"), STATUS);
+        u.bentuk = l < 0 ? 0 : l; u.nilai = v < 0 ? 0 : v; u.datar = benar(p, "mendatar");
+    }
+    if(jenis == UI_MUNDUR) u.bagi = angka(p, "digit");
+    if(jenis == UI_SIMPANG) {
+        for(int i = 0; i < 4; i++) { int v = CARI(teks(p, LENGAN[i]), STATUS); if(v >= 0) lengan[i] = '0' + v; }
+        u.teks = lengan;
+    }
+    if(jenis == UI_DENAH) {
+        snprintf(lajur, sizeof(lajur), "%.36s|%.36s|%.36s|%.36s", teks(p, "lajurU"), teks(p, "lajurT"), teks(p, "lajurS"), teks(p, "lajurB"));
+        u.teks = lajur; u.lebar = teks(p, "lampu"); u.nilai = pecahan(p, "aktif"); u.zebra = benar(p, "zebra"); u.arus = benar(p, "arus");
+    }
+    if(jenis == UI_FASE) u.teks = teks(p, "fase");
+    return ui_widget_buat(induk, &u);
 }
 
 static lv_obj_t * buat(const char * t, lv_obj_t * induk, const cJSON * w, const cJSON * p, const char * ic)
@@ -321,7 +405,11 @@ static lv_obj_t * buat(const char * t, lv_obj_t * induk, const cJSON * w, const 
     }
     else if(JENIS("chart")) { o = lv_chart_create(induk); ukuran(o, w, false); grafik(o, p, ic); }
     else if(JENIS("kb")) { o = lv_keyboard_create(induk); lv_obj_set_align(o, LV_ALIGN_TOP_LEFT); ukuran(o, w, false); }
-    else return NULL;
+    else {
+        int j = CARI(t, TAMBAHAN);
+        o = j < 0 ? NULL : tambahan(j, induk, p);
+        if(o) ukuran(o, w, false);
+    }
     return o;
 }
 
@@ -420,17 +508,16 @@ static void gaya(lv_obj_t * o, const char * t, const cJSON * s)
         if((v = teks(s, "tr"))[0]) lv_obj_set_style_bg_color(o, warna(v), LV_PART_ITEMS | LV_STATE_DEFAULT);
         if(!kosong(s, "tro")) lv_obj_set_style_bg_opa(o, angka(s, "tro"), LV_PART_ITEMS | LV_STATE_DEFAULT);
     }
+    if(ui_widget_ada(o, NULL)) {
+        if((v = teks(s, "ic"))[0]) lv_obj_set_style_bg_color(o, warna(v), LV_PART_INDICATOR);
+        WARNA("tr", line_color);
+        ANGKA("tro", line_opa);
+        ANGKA("aw", arc_width);
+        ui_widget_segarkan(o);
+    }
 }
 
 /* ---------- animasi dan gimmick ---------- */
-static int cari(const char * v, const char * const * d, int n)
-{
-    for(int i = 0; i < n; i++) if(strcmp(v, d[i]) == 0) return i;
-    return -1;
-}
-#define CARI(v, d) cari(v, d, sizeof(d) / sizeof(d[0]))
-#define PILIH(v, d) (CARI(v, d) + 1)
-
 static void tambah_efek(lv_obj_t * o, ui_efek_t e)
 {
     ui_efek_t * a = realloc(efek.e, (efek.n + 1) * sizeof(*a));
@@ -452,7 +539,7 @@ static void baca_efek(lv_obj_t * o, const char * t, const cJSON * s)
     e.masuk = PILIH(teks(s, "an"), MASUK);
     e.gerak = PILIH(teks(s, "gl"), GERAK);
     e.tekan = PILIH(teks(s, "tk"), TEKAN);
-    e.isi = ((JENIS("slider") || JENIS("bar") || JENIS("arc")) && !kosong(s, "ni")) || (JENIS("label") && !kosong(s, "kt"));
+    e.isi = ((JENIS("slider") || JENIS("bar") || JENIS("arc") || JENIS("jarum")) && !kosong(s, "ni")) || (JENIS("label") && !kosong(s, "kt"));
     e.tunda = angka(s, "and");
     e.tempo = kosong(s, "gt") ? 1600 : angka(s, "gt");
     if(e.masuk || e.gerak || e.tekan || e.isi) tambah_efek(o, e);
@@ -479,9 +566,10 @@ static void widget(const cJSON * w, lv_obj_t * induk, int dalam)
     const char * t = teks(w, "type");
     const cJSON * p = ambil(w, "p"), * s = ambil(w, "s");
     lv_obj_t * o = buat(t, induk, w, p, teks(s, "ic"));
+    if(o) gaya(o, t, s);
+    lv_obj_enable_style_refresh(true);
     if(!o) { galat = "jenis widget tidak dikenal"; return; }
-
-    gaya(o, t, s);
+    lv_obj_refresh_style(o, LV_PART_ANY, LV_STYLE_PROP_ANY);
     if(benar(p, "hidden")) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
     pasang_event(o, ambil(w, "e"));
     baca_efek(o, t, s);
@@ -520,13 +608,6 @@ static void lepas_hubungan(hubungan_t * h)
     memset(h, 0, sizeof(*h));
 }
 
-static double pecahan(const cJSON * o, const char * k)
-{
-    const cJSON * v = ambil(o, k);
-    double d = cJSON_IsNumber(v) ? v->valuedouble : cJSON_IsString(v) ? strtod(v->valuestring, NULL) : cJSON_IsTrue(v);
-    return d > 1e6 ? 1e6 : d < -1e6 ? -1e6 : d == d ? d : 0;
-}
-
 static bool ujung(const char * id, const hubungan_t * h, lv_obj_t ** o, int8_t * nomor)
 {
     *o = NULL; *nomor = -1;
@@ -552,8 +633,9 @@ static void baca_hubungan(cJSON * akar, hubungan_t * h)
     static const char * const AKSI[] = {"nilai", "ikut", "teks", "tampil", "isi_nilai", "tambah", "nyalakan", "matikan", "tukar",
                                         "isi_teks", "tampilkan", "sembunyikan", "tukar_tampil", "layar"};
     memset(h, 0, sizeof(*h));
-    h->teks_io = cJSON_DetachItemFromObjectCaseSensitive(akar, "io");
-    h->teks_hub = cJSON_DetachItemFromObjectCaseSensitive(akar, "hub");
+    /* Disalin karena dipakai terus, sedangkan JSON-nya dibuang setelah selesai. */
+    h->teks_io = cJSON_Duplicate(ambil(akar, "io"), true);
+    h->teks_hub = cJSON_Duplicate(ambil(akar, "hub"), true);
     int a = cJSON_GetArraySize(h->teks_io), b = cJSON_GetArraySize(h->teks_hub);
     if(a > UI_MAKS_IO) { galat = "hardware terlalu banyak"; return; }
     h->io = calloc(a + 1, sizeof(*h->io));
@@ -604,15 +686,15 @@ const char * mesin_muat(const char * json, const uint8_t * paket, uint32_t panja
         for(int i = 0; i < SISI * SISI; i++)
             piksel[i] = ((i % SISI / 8 + i / SISI / 8) & 1) ? 0xFF1E3A5F : 0xFF2196F3;
 
-    cJSON * akar = cJSON_Parse(json);
-    if(!akar) return "JSON tidak terbaca";
+    cJSON * akar = baca_json(json);
+    if(!akar) { blok_buang(); return "JSON tidak terbaca"; }
     galat = NULL;
     daftar_layar = ambil(akar, "screens");
     int n = cJSON_GetArraySize(daftar_layar), i = 0;
-    if(!cJSON_IsArray(daftar_layar) || n < 1 || n > MAKS_LAYAR) { cJSON_Delete(akar); return "jumlah layar harus 1..32"; }
+    if(!cJSON_IsArray(daftar_layar) || n < 1 || n > MAKS_LAYAR) { blok_buang(); return "jumlah layar harus 1..32"; }
 
     galat = baca_paket(paket, panjang);
-    if(galat) { free(gbr_baru); gbr_baru = NULL; cJSON_Delete(akar); return galat; }
+    if(galat) { free(gbr_baru); gbr_baru = NULL; blok_buang(); return galat; }
 
     memset(baru, 0, sizeof(baru));
     int32_t lebar = angka(akar, "w"), tinggi = angka(akar, "h");
@@ -661,7 +743,7 @@ const char * mesin_muat(const char * json, const uint8_t * paket, uint32_t panja
     if(!galat && cJSON_GetArraySize(ambil(akar, "logika")) > 0) baca_logika(akar, &hub_baru);
     free(wid); wid = NULL; n_wid = 0;
     daftar_layar = NULL;
-    cJSON_Delete(akar);
+    blok_buang();
 
     if(galat) {
         for(i = 0; i < n; i++) if(baru[i]) lv_obj_del(baru[i]);

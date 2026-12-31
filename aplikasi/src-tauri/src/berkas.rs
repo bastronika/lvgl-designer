@@ -69,8 +69,8 @@ pub async fn simpan_proyek(app: AppHandle, terbuka: State<'_, Terbuka>, isi: Str
     Ok(Some(n))
 }
 
-const BERKAS_KODE: [&str; 12] = [
-    "ui.c", "ui.h", "ui_gambar.c", "ui_tabel.c", "ui_hubungan.c", "ui_hubungan.h", "ui_io.cpp", "ui_efek.c", "ui_efek.h", "ui_logika.c", "ui_lua.c",
+const BERKAS_KODE: [&str; 14] = [
+    "ui.c", "ui.h", "ui_gambar.c", "ui_tabel.c", "ui_hubungan.c", "ui_hubungan.h", "ui_io.cpp", "ui_efek.c", "ui_efek.h", "ui_widget.c", "ui_widget.h", "ui_logika.c", "ui_lua.c",
     "logika.h",
 ];
 

@@ -13,13 +13,20 @@
 #include "lua/lauxlib.h"
 #include "lua/lualib.h"
 #include "ui_hubungan.h"
+#include "ui_widget.h"
+
+#include "gaya_c_lua.h"
+
+#if LVGL_VERSION_MAJOR >= 9
+#define lv_obj_set_style_bg_img_opa lv_obj_set_style_bg_image_opa
+#endif
 
 #define MAKS_MEMORI (1024 * 1024)
 #define MAKS_LANGKAH 100       /* x LANGKAH instruksi per panggilan */
 #define LANGKAH 10000
 #define MAKS_TUGAS 32
 #define MAKS_DENGAR 128
-#define MAKS_ANTRE 64
+#define MAKS_ANTRE 256
 #define MAKS_BERUNTUN 500
 #define MAKS_CATAT 40          /* baris per detik */
 
@@ -45,11 +52,30 @@ static tugas_t tugas[MAKS_TUGAS];
 static dengar_t dengar[MAKS_DENGAR]; static int n_dengar;
 static antre_t antre[MAKS_ANTRE]; static int n_antre;
 static int sisa, ref_galat, sedang = -1;
+static int ref_serial[LOGIKA_SERIAL];
 static bool sibuk, mati, penuh;
 static uint32_t awal, detik_catat; static int n_catat;
 static lv_timer_t * pewaktu;
 
 __attribute__((weak)) void logika_lapor(bool galat, const char * t) { (void)galat; (void)t; }
+#define MAKS_SIMPAN 32
+static struct { char nama[16]; double v; } simpanan[MAKS_SIMPAN]; static int n_simpan;
+__attribute__((weak)) bool logika_ingat(const char * nm, double * v)
+{
+    for(int i = 0; i < n_simpan; i++) if(strcmp(simpanan[i].nama, nm) == 0) { *v = simpanan[i].v; return true; }
+    return false;
+}
+__attribute__((weak)) bool logika_simpan(const char * nm, double v)
+{
+    int i = 0;
+    while(i < n_simpan && strcmp(simpanan[i].nama, nm) != 0) i++;
+    if(i == MAKS_SIMPAN) return false;
+    if(i == n_simpan) { snprintf(simpanan[i].nama, sizeof(simpanan[i].nama), "%s", nm); n_simpan++; }
+    simpanan[i].v = v;
+    return true;
+}
+__attribute__((weak)) bool logika_serial_buka(int p, int baud, int rx, int tx) { (void)p; (void)baud; (void)rx; (void)tx; return true; }
+__attribute__((weak)) void logika_serial_kirim(int p, const uint8_t * d, size_t n) { (void)p; (void)d; (void)n; }
 __attribute__((weak)) void * logika_realloc(void * p, size_t n) { return realloc(p, n); }
 
 static void * alokasi(void * ud, void * p, size_t lama, size_t baru)
@@ -64,10 +90,28 @@ static void * alokasi(void * ud, void * p, size_t lama, size_t baru)
 }
 
 /* ---------- menjalankan ---------- */
+/* Galat di baris milik pengguna, bukan di dalam pembantu gaya_c.lua. */
+static int salah_di(lua_State * K, const char * p)
+{
+    lua_Debug d;
+    luaL_checkstack(K, 4, NULL);
+    lua_pushliteral(K, "");
+    for(int i = 0; lua_getstack(K, i, &d); i++) {
+        lua_getinfo(K, "Sl", &d);
+        if(d.source[0] != '@' || d.currentline < 1) continue;
+        lua_pushfstring(K, "%s:%d: ", d.short_src, d.currentline);
+        break;
+    }
+    lua_pushstring(K, p);
+    lua_concat(K, 2);
+    return lua_error(K);
+}
+static int l_salah(lua_State * K) { return salah_di(K, lua_tostring(K, 1)); }
+
 static void hook(lua_State * K, lua_Debug * d)
 {
     (void)d;
-    if(--sisa <= 0) luaL_error(K, "terlalu lama tanpa jeda; perulangan panjang perlu tunggu() di dalam jalankan()");
+    if(--sisa <= 0) salah_di(K, "terlalu lama tanpa jeda; perulangan panjang perlu tunggu() di dalam jalankan()");
 }
 
 static void lepas_tugas(tugas_t * t)
@@ -162,6 +206,19 @@ static void peristiwa(lv_event_t * e)
     selesai_menerima();
 }
 
+void logika_serial_masuk(int p, const uint8_t * d, size_t n)
+{
+    if(!L || mati || sibuk || p < 0 || p >= LOGIKA_SERIAL || ref_serial[p] == LUA_NOREF) return;
+    sibuk = true;
+    lua_settop(L, 0);
+    lua_rawgeti(L, LUA_REGISTRYINDEX, ref_serial[p]);
+    lua_pushlstring(L, (const char *)d, n);
+    sisa = MAKS_LANGKAH;
+    if(lua_pcall(L, 1, 0, 0) != LUA_OK) gagal(L);
+    habiskan();
+    sibuk = false;
+}
+
 static void lanjutkan(tugas_t * t)
 {
     int n = 0;
@@ -247,6 +304,16 @@ static int l_tulis(lua_State * K)
     return 0;
 }
 
+static int l_isi_sel(lua_State * K)
+{
+    const nama_t * n = cari_widget(K, 1);
+    int b = (int)angka(K, 2), k = (int)angka(K, 3);
+    ui_widget_jenis_t j;
+    if(!ui_widget_ada(n->o, &j) || (j != UI_TABEL && j != UI_SIMPANG && j != UI_DENAH)) return luaL_error(K, "'%s' bukan tabel, peta simpang, atau denah", n->nama);
+    if(!ui_widget_sel(n->o, b, k, luaL_tolstring(K, 4, NULL))) return luaL_error(K, "sel %d, %d tidak bisa diisi di '%s'", b, k, n->nama);
+    return 0;
+}
+
 static int l_teks(lua_State * K)
 {
     char b[128];
@@ -274,6 +341,159 @@ static int l_warna(lua_State * K)
     if(lv_obj_check_type(o, &lv_led_class)) lv_led_set_color(o, lv_color_hex(c));
     else if(lv_obj_check_type(o, &lv_label_class)) lv_obj_set_style_text_color(o, lv_color_hex(c), 0);
     else lv_obj_set_style_bg_color(o, lv_color_hex(c), 0);
+    return 0;
+}
+
+/* Ganti gaya saat berjalan. Kuncinya sama dengan gaya di designer. */
+static const lv_font_t * huruf(int n)
+{
+    switch(n) {
+#if LV_FONT_MONTSERRAT_8
+        case 8: return &lv_font_montserrat_8;
+#endif
+#if LV_FONT_MONTSERRAT_10
+        case 10: return &lv_font_montserrat_10;
+#endif
+#if LV_FONT_MONTSERRAT_12
+        case 12: return &lv_font_montserrat_12;
+#endif
+#if LV_FONT_MONTSERRAT_14
+        case 14: return &lv_font_montserrat_14;
+#endif
+#if LV_FONT_MONTSERRAT_16
+        case 16: return &lv_font_montserrat_16;
+#endif
+#if LV_FONT_MONTSERRAT_18
+        case 18: return &lv_font_montserrat_18;
+#endif
+#if LV_FONT_MONTSERRAT_20
+        case 20: return &lv_font_montserrat_20;
+#endif
+#if LV_FONT_MONTSERRAT_22
+        case 22: return &lv_font_montserrat_22;
+#endif
+#if LV_FONT_MONTSERRAT_24
+        case 24: return &lv_font_montserrat_24;
+#endif
+#if LV_FONT_MONTSERRAT_26
+        case 26: return &lv_font_montserrat_26;
+#endif
+#if LV_FONT_MONTSERRAT_28
+        case 28: return &lv_font_montserrat_28;
+#endif
+#if LV_FONT_MONTSERRAT_30
+        case 30: return &lv_font_montserrat_30;
+#endif
+#if LV_FONT_MONTSERRAT_32
+        case 32: return &lv_font_montserrat_32;
+#endif
+#if LV_FONT_MONTSERRAT_36
+        case 36: return &lv_font_montserrat_36;
+#endif
+#if LV_FONT_MONTSERRAT_40
+        case 40: return &lv_font_montserrat_40;
+#endif
+#if LV_FONT_MONTSERRAT_48
+        case 48: return &lv_font_montserrat_48;
+#endif
+        default: return NULL;
+    }
+}
+
+static bool isi_warna(lua_State * K, const char * k, lv_color_t * c)
+{
+    char * akhir = NULL;
+    if(lua_getfield(K, 2, k) == LUA_TNIL) { lua_pop(K, 1); return false; }
+    const char * s = lua_tostring(K, -1);
+    unsigned long v = s && s[0] == '#' && strlen(s) == 7 ? strtoul(s + 1, &akhir, 16) : 0;
+    if(!akhir || *akhir) luaL_error(K, "%s harus warna seperti '#ff8800'", k);
+    *c = lv_color_hex(v);
+    lua_pop(K, 1);
+    return true;
+}
+
+static bool isi_angka(lua_State * K, const char * k, int * v)
+{
+    if(lua_getfield(K, 2, k) == LUA_TNIL) { lua_pop(K, 1); return false; }
+    if(!lua_isnumber(K, -1)) luaL_error(K, "%s harus angka", k);
+    *v = (int)lua_tonumber(K, -1);
+    lua_pop(K, 1);
+    return true;
+}
+
+static int l_gaya(lua_State * K)
+{
+    static const char * const KUNCI[] = {"bg", "bg2", "gd", "gbr", "opa", "rad", "bw", "bc", "bo", "tc", "font", "ic", "ic2", "kn", "tr", "tro", NULL};
+    const lv_style_selector_t ind = LV_PART_INDICATOR;
+    lv_obj_t * o = cari_widget(K, 1)->o;
+    luaL_checktype(K, 2, LUA_TTABLE);
+    for(lua_pushnil(K); lua_next(K, 2); lua_pop(K, 1)) {
+        int i = 0;
+        const char * s = lua_type(K, -2) == LUA_TSTRING ? lua_tostring(K, -2) : "?";
+        while(KUNCI[i] && strcmp(KUNCI[i], s) != 0) i++;
+        if(!KUNCI[i]) return luaL_error(K, "gaya '%s' tidak dikenal", s);
+    }
+    bool slider = lv_obj_check_type(o, &lv_slider_class), bar = lv_obj_check_type(o, &lv_bar_class), arc = lv_obj_check_type(o, &lv_arc_class),
+         sakelar = lv_obj_check_type(o, &lv_switch_class), grafik = lv_obj_check_type(o, &lv_chart_class), tambahan = ui_widget_ada(o, NULL);
+    lv_color_t c;
+    int v;
+    if(isi_warna(K, "bg", &c)) {
+        /* Warna polos menutupi gradasi dan gambar latar; gbr = true menampilkan gambarnya lagi. */
+        lv_obj_set_style_bg_color(o, c, 0);
+        lv_obj_set_style_bg_opa(o, 255, 0);
+        lv_obj_set_style_bg_grad_dir(o, LV_GRAD_DIR_NONE, 0);
+        lv_obj_set_style_bg_img_opa(o, 0, 0);
+    }
+    if(isi_warna(K, "bg2", &c)) {
+        lua_getfield(K, 2, "gd");
+        const char * s = lua_tostring(K, -1);
+        lv_obj_set_style_bg_grad_color(o, c, 0);
+        lv_obj_set_style_bg_grad_dir(o, s && strcmp(s, "hor") == 0 ? LV_GRAD_DIR_HOR : LV_GRAD_DIR_VER, 0);
+        lua_pop(K, 1);
+    }
+    if(lua_getfield(K, 2, "gbr") != LUA_TNIL) lv_obj_set_style_bg_img_opa(o, lua_toboolean(K, -1) ? 255 : 0, 0);
+    lua_pop(K, 1);
+    if(isi_angka(K, "opa", &v)) lv_obj_set_style_bg_opa(o, v, 0);
+    if(isi_angka(K, "rad", &v)) {
+        lv_obj_set_style_radius(o, v, 0);
+        if(slider || bar || sakelar) lv_obj_set_style_radius(o, v, ind);
+    }
+    if(isi_angka(K, "bw", &v)) lv_obj_set_style_border_width(o, v, 0);
+    if(isi_warna(K, "bc", &c)) lv_obj_set_style_border_color(o, c, 0);
+    if(isi_angka(K, "bo", &v)) lv_obj_set_style_border_opa(o, v, 0);
+    if(isi_warna(K, "tc", &c)) lv_obj_set_style_text_color(o, c, 0);
+    if(isi_angka(K, "font", &v)) {
+        const lv_font_t * f = huruf(v);
+        if(!f) return luaL_error(K, "font %d tidak tersedia", v);
+        lv_obj_set_style_text_font(o, f, 0);
+    }
+    if(isi_warna(K, "ic", &c)) {
+        if(slider || bar) { lv_obj_set_style_bg_color(o, c, ind); lv_obj_set_style_bg_grad_dir(o, LV_GRAD_DIR_NONE, ind); }
+        if(slider || arc) lv_obj_set_style_bg_color(o, c, LV_PART_KNOB);
+        if(arc) lv_obj_set_style_arc_color(o, c, ind);
+        if(tambahan) lv_obj_set_style_bg_color(o, c, ind);
+        if(sakelar) lv_obj_set_style_bg_color(o, c, ind | (lv_style_selector_t)LV_STATE_CHECKED);
+        lv_chart_series_t * s = grafik ? lv_chart_get_series_next(o, NULL) : NULL;
+        if(s) lv_chart_set_series_color(o, s, c);
+    }
+    if(isi_warna(K, "ic2", &c) && (slider || bar)) {
+        lv_obj_set_style_bg_grad_color(o, c, ind);
+        lv_obj_set_style_bg_grad_dir(o, LV_GRAD_DIR_HOR, ind);
+    }
+    if(isi_warna(K, "kn", &c)) lv_obj_set_style_bg_color(o, c, LV_PART_KNOB);
+    if(isi_warna(K, "tr", &c)) { if(arc) lv_obj_set_style_arc_color(o, c, 0); else if(grafik || tambahan) lv_obj_set_style_line_color(o, c, 0); }
+    if(isi_angka(K, "tro", &v)) { if(arc) lv_obj_set_style_arc_opa(o, v, 0); else if(grafik || tambahan) lv_obj_set_style_line_opa(o, v, 0); }
+    ui_widget_segarkan(o);
+    return 0;
+}
+
+static int l_letak(lua_State * K)
+{
+    const nama_t * n = cari_widget(K, 1);
+    if(!lv_obj_get_parent(n->o)) return luaL_error(K, "'%s' adalah layar, tidak bisa dipindah", n->nama);
+    lv_obj_set_pos(n->o, (int)angka(K, 2), (int)angka(K, 3));
+    if(!lua_isnoneornil(K, 4)) lv_obj_set_width(n->o, (int)angka(K, 4));
+    if(!lua_isnoneornil(K, 5)) lv_obj_set_height(n->o, (int)angka(K, 5));
     return 0;
 }
 
@@ -339,7 +559,7 @@ static int l_jalankan(lua_State * K) { return tambah_tugas(K, JALUR, 0, 1); }
 static int l_tunggu(lua_State * K)
 {
     lua_Integer ms = lama(K, 1, 0);
-    if(!lua_isyieldable(K)) return luaL_error(K, "tunggu() hanya bisa dipakai di dalam jalankan(function() ... end)");
+    if(!lua_isyieldable(K)) return luaL_error(K, "tunggu() hanya bisa dipakai di dalam jalankan()");
     lua_pushinteger(K, ms < 1 ? 1 : ms);
     return lua_yield(K, 1);
 }
@@ -356,6 +576,70 @@ static int l_henti(lua_State * K)
 }
 
 static int l_waktu(lua_State * K) { lua_pushinteger(K, lv_tick_get() - awal); return 1; }
+
+/* Nilai yang tetap ada setelah alat dimatikan. */
+static const char * nama_simpan(lua_State * K)
+{
+    size_t n;
+    const char * s = luaL_checklstring(K, 1, &n);
+    if(n < 1 || n > 15 || strlen(s) != n) luaL_error(K, "nama simpanan harus 1 sampai 15 huruf");
+    return s;
+}
+static int l_simpan(lua_State * K)
+{
+    const char * s = nama_simpan(K);
+    double v = angka(K, 2), lama;
+    if(logika_ingat(s, &lama) && lama == v) return 0; /* flash tidak ditulis percuma */
+    if(!logika_simpan(s, v)) return luaL_error(K, "'%s' tidak bisa disimpan", s);
+    return 0;
+}
+static int l_ingat(lua_State * K)
+{
+    double v;
+    const char * s = nama_simpan(K);
+    if(logika_ingat(s, &v)) dorong_angka(K, v);
+    else { lua_settop(K, 2); }
+    return 1;
+}
+
+/* Byte mentah lewat serial, untuk protokol buatan sendiri. */
+static int nomor_serial(lua_State * K)
+{
+    lua_Integer p = luaL_checkinteger(K, 1);
+    if(p < 0 || p >= LOGIKA_SERIAL) luaL_error(K, "nomor serial harus 0 (USB) atau 1 (pin)");
+    return (int)p;
+}
+static int l_serial_buka(lua_State * K)
+{
+    int p = nomor_serial(K);
+    luaL_checktype(K, 2, LUA_TFUNCTION);
+    lua_Integer baud = luaL_optinteger(K, 3, 115200), rx = luaL_optinteger(K, 4, -1), tx = luaL_optinteger(K, 5, -1);
+    if(baud < 300 || baud > 2000000) return luaL_error(K, "kecepatan serial harus 300 sampai 2000000");
+    if(p && (rx < 0 || rx > 48 || tx < 0 || tx > 48)) return luaL_error(K, "serial 1 perlu nomor pin terima dan pin kirim");
+    if(!logika_serial_buka(p, (int)baud, (int)rx, (int)tx)) return luaL_error(K, "serial %d tidak bisa dibuka; periksa pinnya", p);
+    lua_settop(K, 2);
+    luaL_unref(K, LUA_REGISTRYINDEX, ref_serial[p]);
+    ref_serial[p] = luaL_ref(K, LUA_REGISTRYINDEX);
+    return 0;
+}
+static int l_serial_kirim(lua_State * K)
+{
+    size_t n;
+    int p = nomor_serial(K);
+    const char * s = luaL_checklstring(K, 2, &n);
+    if(ref_serial[p] == LUA_NOREF) return luaL_error(K, "serial %d belum dibuka dengan serial_buka()", p);
+    if(n > 1024) return luaL_error(K, "sekali kirim paling banyak 1024 byte");
+    logika_serial_kirim(p, (const uint8_t *)s, n);
+    return 0;
+}
+/* Isi hardware serial seolah nilainya datang dari luar; tidak dikirim keluar. */
+static int l_terima(lua_State * K)
+{
+    const nama_t * n = cari(K, 1);
+    if(n->o || ui_hub_io(n->io)->jenis != UI_IO_SER) return luaL_error(K, "'%s' bukan hardware serial", n->nama);
+    ui_hub_masuk(n->io, angka(K, 2));
+    return 0;
+}
 
 static int l_catat(lua_State * K)
 {
@@ -385,14 +669,25 @@ static int l_saat_galat(lua_State * K)
 }
 
 /* Salah ketik nama variabel langsung ketahuan, bukan diam-diam menjadi nil. */
-static int l_tak_dikenal(lua_State * K) { return luaL_error(K, "'%s' belum dibuat", luaL_tolstring(K, 2, NULL)); }
+static int l_tak_dikenal(lua_State * K)
+{
+    /* Variabel gaya C yang memang sedang berisi NULL. */
+    lua_pushliteral(K, "_C");
+    if(lua_rawget(K, 1) == LUA_TTABLE) {
+        lua_getfield(K, -1, "ada");
+        lua_pushvalue(K, 2);
+        if(lua_rawget(K, -2) != LUA_TNIL) return 0;
+    }
+    return luaL_error(K, "'%s' belum dibuat", luaL_tolstring(K, 2, NULL));
+}
 
 static int siapkan(lua_State * K)
 {
     static const luaL_Reg PERINTAH[] = {
         {"nilai", l_nilai}, {"nyala", l_nyala}, {"atur", l_atur}, {"tulis", l_tulis}, {"teks", l_teks}, {"tampil", l_tampil},
-        {"warna", l_warna}, {"buka", l_buka}, {"saat", l_saat}, {"setiap", l_setiap}, {"nanti", l_nanti}, {"jalankan", l_jalankan},
-        {"tunggu", l_tunggu}, {"henti", l_henti}, {"waktu", l_waktu}, {"catat", l_catat}, {"print", l_catat}, {"saat_galat", l_saat_galat}, {NULL, NULL}};
+        {"isi_sel", l_isi_sel}, {"warna", l_warna}, {"gaya", l_gaya}, {"letak", l_letak}, {"buka", l_buka}, {"saat", l_saat}, {"setiap", l_setiap}, {"nanti", l_nanti}, {"jalankan", l_jalankan},
+        {"tunggu", l_tunggu}, {"henti", l_henti}, {"waktu", l_waktu}, {"simpan", l_simpan}, {"ingat", l_ingat}, {"serial_buka", l_serial_buka}, {"serial_kirim", l_serial_kirim}, {"terima", l_terima},
+        {"catat", l_catat}, {"print", l_catat}, {"saat_galat", l_saat_galat}, {NULL, NULL}};
     /* pcall ikut dibuang: ia bisa menelan batas waktu dan menyembunyikan galat. */
     static const char * const BUANG[] = {"dofile", "loadfile", "load", "pcall", "xpcall", "collectgarbage"};
     luaL_requiref(K, LUA_GNAME, luaopen_base, 1);
@@ -413,11 +708,31 @@ static int siapkan(lua_State * K)
     return 0;
 }
 
+#include "gaya_c.h"
+
+static bool gaya_c(const char * n) { size_t k = strlen(n); return k > 2 && n[k - 2] == '.' && (n[k - 1] | 32) == 'c'; }
+
 static int muat(lua_State * K, const char * n, const char * isi)
 {
-    char b[64];
+    char b[64], * c = NULL;
     snprintf(b, sizeof(b), "@%s", n);
-    return luaL_loadbufferx(K, isi, strlen(isi), b, "t");
+    if(gaya_c(n)) {
+        char g[200];
+        c = gaya_c_ke_lua(n, isi, g, sizeof(g));
+        if(!c) { lua_pushstring(K, g); return LUA_ERRSYNTAX; }
+        isi = c;
+    }
+    int r = luaL_loadbufferx(K, isi, strlen(isi), b, "t");
+    free(c);
+    return r;
+}
+
+static int siapkan_c(lua_State * K)
+{
+    if(luaL_loadbufferx(K, GAYA_C_LUA, sizeof(GAYA_C_LUA) - 1, "=gaya_c", "t") != LUA_OK) return lua_error(K);
+    lua_pushcfunction(K, l_salah);
+    lua_call(K, 1, 0);
+    return 0;
 }
 
 /* ---------- API ---------- */
@@ -472,11 +787,15 @@ void logika_mulai(void)
     awal = lv_tick_get();
     detik_catat = 0; n_catat = 0;
     ref_galat = LUA_NOREF;
+    for(int i = 0; i < LOGIKA_SERIAL; i++) ref_serial[i] = LUA_NOREF;
     sibuk = true;
     sisa = MAKS_LANGKAH;
     lua_sethook(L, hook, LUA_MASKCOUNT, LANGKAH);
     lua_pushcfunction(L, siapkan);
     if(lua_pcall(L, 0, 0, 0) != LUA_OK) gagal(L);
+    bool ada_c = false;
+    for(int i = 0; i < n_berkas; i++) ada_c = ada_c || gaya_c(berkas[i].nama);
+    if(ada_c && !mati) { lua_settop(L, 0); lua_pushcfunction(L, siapkan_c); if(lua_pcall(L, 0, 0, 0) != LUA_OK) gagal(L); }
     ui_hub_pemantau = pemantau;
     for(int i = 0; i < n_berkas && !mati; i++) {
         sisa = MAKS_LANGKAH;

@@ -5,6 +5,31 @@
     "w": 800,
     "h": 480,
     "pin": [10, 11, 12, 13, 17, 18],
-    "pin_masuk": [0]
+    "pin_masuk": [0],
+    "env": "mesin",
+    "flash": "16MB",
+    "gambar": 6291456
+  },
+  "waveshare-800x480": {
+    "nama": "Waveshare ESP32-S3-Touch-LCD 4.3 / 4.3B / 5 / 7 (800x480)",
+    "ver": "9",
+    "w": 800,
+    "h": 480,
+    "pin": [6, 11, 12, 13, 15, 16],
+    "pin_masuk": [],
+    "env": "waveshare",
+    "flash": "8MB",
+    "gambar": 3670016
+  },
+  "panlee-zx7d00ce01s": {
+    "nama": "Panlee ZX7D00CE01S 7 inci (800x480)",
+    "ver": "9",
+    "w": 800,
+    "h": 480,
+    "pin": [1, 2, 4, 40, 41, 42],
+    "pin_masuk": [],
+    "env": "panlee",
+    "flash": "16MB",
+    "gambar": 6291456
   }
 }

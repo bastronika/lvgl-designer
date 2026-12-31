@@ -1,5 +1,6 @@
 /* Lihat ui_hubungan.h. */
 #include "ui_hubungan.h"
+#include "ui_widget.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,12 +40,15 @@ static int32_t bulat(double v)
 /* Punya nilai sendiri; selain itu (tombol, label, gambar) hanya ditekan/dilepas. */
 static bool bernilai(const lv_obj_t * o)
 {
+    if(ui_widget_nilai((lv_obj_t *)o, NULL)) return true;
     return jenis(o, &lv_slider_class) || jenis(o, &lv_bar_class) || jenis(o, &lv_arc_class) || ada_centang(o)
            || jenis(o, &lv_dropdown_class) || jenis(o, &lv_roller_class) || jenis(o, &lv_textarea_class) || jenis(o, &lv_led_class);
 }
 
 static double baca(lv_obj_t * o)
 {
+    double v;
+    if(ui_widget_nilai(o, &v)) return v;
     if(jenis(o, &lv_slider_class)) return lv_slider_get_value(o);
     if(jenis(o, &lv_bar_class)) return lv_bar_get_value(o);
     if(jenis(o, &lv_arc_class)) return lv_arc_get_value(o);
@@ -58,6 +62,7 @@ static double baca(lv_obj_t * o)
 
 static const char * baca_teks(lv_obj_t * o, char * b, uint32_t n)
 {
+    if(ui_widget_ada(o, NULL)) return ui_widget_teks(o, b, n);
     if(jenis(o, &lv_textarea_class)) return lv_textarea_get_text(o);
     if(jenis(o, &lv_dropdown_class)) { lv_dropdown_get_selected_str(o, b, n); return b; }
     if(jenis(o, &lv_roller_class)) { lv_roller_get_selected_str(o, b, n); return b; }
@@ -77,6 +82,7 @@ static bool rentang(lv_obj_t * o, int i, double * a, double * b)
         return *a != *b;
     }
     if(jenis(o, &lv_chart_class)) return false;
+    if(ui_widget_rentang(o, a, b)) return *a != *b;
     if(jenis(o, &lv_slider_class)) { *a = lv_slider_get_min_value(o); *b = lv_slider_get_max_value(o); }
     else if(jenis(o, &lv_bar_class)) { *a = lv_bar_get_min_value(o); *b = lv_bar_get_max_value(o); }
     else if(jenis(o, &lv_arc_class)) { *a = lv_arc_get_min_value(o); *b = lv_arc_get_max_value(o); }
@@ -122,7 +128,8 @@ static void tulis_nilai(lv_obj_t * o, int i, double v)
     if(!o) { tulis_io(i, v, NULL); return; }
     double lama = baca(o);
     int32_t n = bulat(v);
-    if(jenis(o, &lv_slider_class)) lv_slider_set_value(o, n, LV_ANIM_OFF);
+    if(ui_widget_atur(o, v)) { }
+    else if(jenis(o, &lv_slider_class)) lv_slider_set_value(o, n, LV_ANIM_OFF);
     else if(jenis(o, &lv_bar_class)) lv_bar_set_value(o, n, LV_ANIM_OFF);
     else if(jenis(o, &lv_arc_class)) lv_arc_set_value(o, n);
     else if(jenis(o, &lv_dropdown_class)) lv_dropdown_set_selected(o, n < 0 ? 0 : n);
@@ -153,7 +160,7 @@ static bool nyala(lv_obj_t * o, int i)
 
 static void tulis_teks(lv_obj_t * o, const char * t)
 {
-    if(!o) return;
+    if(!o || ui_widget_tulis(o, t)) return;
     if(jenis(o, &KELAS_BTN)) o = lv_obj_get_child(o, 0);
     if(!o) return;
     if(jenis(o, &lv_label_class)) lv_label_set_text(o, t);

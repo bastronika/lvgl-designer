@@ -47,7 +47,7 @@ def uji(tugas):
         [str(EMCC), "-O1", "-DLV_CONF_INCLUDE_SIMPLE", "-I" + str(SIM / ("conf" + v)), "-I" + str(SIM / "lib" / ("lvgl" + v)),
          "-I" + str(SIM), "-I" + str(MESIN), "-I" + str(AKAR / "aset"), "-I" + str(d), "-sUSE_SDL=2", "-sALLOW_MEMORY_GROWTH=1", "-sENVIRONMENT=node",
          "-sSTACK_SIZE=1MB", "-sEXIT_RUNTIME=1", "-sASSERTIONS=1", "--profiling-funcs",
-         str(MESIN / "uji.c"), str(MESIN / "mesin.c"), str(MESIN / "cJSON.c"), str(MESIN / "logika.c"), *map(str, sorted((MESIN / "lua").glob("*.c"))), str(AKAR / "aset" / "ui_hubungan.c"), str(AKAR / "aset" / "ui_efek.c"), str(MESIN / "uji_ui.c"), str(d / "gambar.c"), *([str(lib)] if lib.exists() else []),
+         str(MESIN / "uji.c"), str(MESIN / "mesin.c"), str(MESIN / "cJSON.c"), str(MESIN / "logika.c"), *map(str, sorted((MESIN / "lua").glob("*.c"))), str(AKAR / "aset" / "ui_hubungan.c"), str(AKAR / "aset" / "ui_efek.c"), str(AKAR / "aset" / "ui_widget.c"), str(MESIN / "uji_ui.c"), str(MESIN / "uji_ui_widget.c"), str(d / "gambar.c"), *([str(lib)] if lib.exists() else []),
          str(pustaka(v)), "-o", str(d / "uji.js")],
         env=env_emcc(), cwd=str(d), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if r.returncode == 0:

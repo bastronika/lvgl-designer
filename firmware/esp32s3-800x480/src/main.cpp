@@ -11,6 +11,7 @@ static uint32_t detak() { return millis(); }
 
 void setup()
 {
+    Serial.setRxBufferSize(4096); /* data tetap utuh walau satu bingkai lama digambar */
     Serial.begin(115200);
     delay(200);
     Serial.printf("\nBastronika LVGL Designer - LVGL %d.%d.%d\n",

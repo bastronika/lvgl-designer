@@ -55,6 +55,7 @@ ASET_DIR = AKAR / "aset"
 ASET = {"logo.svg": "image/svg+xml", "Montserrat-Medium.ttf": "font/ttf", "gambar.js": "text/javascript; charset=utf-8",
         "papan.json": "application/json", "ui_hubungan.c": "text/plain; charset=utf-8", "ui_hubungan.h": "text/plain; charset=utf-8",
         "ui_efek.c": "text/plain; charset=utf-8", "ui_efek.h": "text/plain; charset=utf-8",
+        "ui_widget.c": "text/plain; charset=utf-8", "ui_widget.h": "text/plain; charset=utf-8",
         "ui_io.cpp": "text/plain; charset=utf-8", "editor.js": "text/javascript; charset=utf-8", "editor.css": "text/css; charset=utf-8"}
 # Untuk ekspor desain yang memakai logika Lua.
 ASET_LUA = {"ui_lua.c": AKAR / "mesin" / "build" / "ui_lua.c", "logika.h": AKAR / "mesin" / "logika.h"}
@@ -68,7 +69,7 @@ BERKAS_SIM = {
 kunci_build = threading.Lock()
 
 MESIN = AKAR / "mesin"
-FIRMWARE = AKAR / "firmware"
+FIRMWARE = AKAR / "firmware" / "esp32s3-800x480"  # satu sumber untuk semua board; bedanya env PlatformIO
 PAPAN = json.loads((ASET_DIR / "papan.json").read_text(encoding="utf-8"))
 kunci_upload = threading.Lock()
 upload = {"jalan": False, "ok": None, "tahap": "", "log": ""}  # type: Dict[str, object]
@@ -122,7 +123,7 @@ def status() -> Dict[str, object]:
 def sidik_alat(v: str) -> bytes:
     """Bagian hash dari alat build: kalau pustaka/shell berubah, cache tidak berlaku."""
     h = hashlib.sha256()
-    for p in (SIM / "web_main.c", SIM / "web_shell.html", SIM / "gambar_pengganti.h", ASET_DIR / "ui_hubungan.c", ASET_DIR / "ui_efek.c", pustaka(v)):
+    for p in (SIM / "web_main.c", SIM / "web_shell.html", SIM / "gambar_pengganti.h", ASET_DIR / "ui_hubungan.c", ASET_DIR / "ui_efek.c", ASET_DIR / "ui_widget.c", pustaka(v)):
         st = p.stat()
         h.update(("%s:%d:%d" % (p.name, st.st_size, int(st.st_mtime))).encode())
     return h.digest()
@@ -194,7 +195,7 @@ def bangun(proyek: bytes) -> Tuple[int, Dict[str, object]]:
             "-DLEBAR=%d" % layar["w"], "-DTINGGI=%d" % layar["h"],
             "-sUSE_SDL=2", "-sALLOW_MEMORY_GROWTH=1", "-sENVIRONMENT=web",
             "--shell-file", str(SIM / "web_shell.html"),
-            str(SIM / "web_main.c"), str(t / "ui_semua.c"), str(t / "gambar.c"), str(ASET_DIR / "ui_hubungan.c"), str(ASET_DIR / "ui_efek.c"), str(pustaka(v)),
+            str(SIM / "web_main.c"), str(t / "ui_semua.c"), str(t / "gambar.c"), str(ASET_DIR / "ui_hubungan.c"), str(ASET_DIR / "ui_efek.c"), str(ASET_DIR / "ui_widget.c"), str(pustaka(v)),
             "-o", str(t / "index.html"),
         ]
         mulai = time.time()
@@ -252,19 +253,20 @@ def jalankan_catat(perintah: List[str]) -> bool:
 def firmware_usang(dir_fw: Path, hasil: Path) -> bool:
     if not hasil.exists():
         return True
-    sumber = [MESIN / "mesin.c", MESIN / "mesin.h", MESIN / "cJSON.c", MESIN / "logika.c", dir_fw / "platformio.ini", dir_fw / "partisi-mesin.csv"]
+    sumber = [MESIN / "mesin.c", MESIN / "mesin.h", MESIN / "cJSON.c", MESIN / "logika.c", dir_fw / "platformio.ini", *dir_fw.glob("partisi-mesin*.csv")]
+    sumber += list(ASET_DIR.glob("ui_*.c*")) + list(ASET_DIR.glob("ui_*.h")) + list((MESIN / "lua").glob("*.[ch]"))
     sumber += list((dir_fw / "include").glob("*.h")) + list((dir_fw / "src").glob("*.*"))
     return max(p.stat().st_mtime for p in sumber) > hasil.stat().st_mtime
 
 
-def kerjakan_upload(dir_fw: Path, desain: bytes, gambar: bytes, port: str) -> None:
+def kerjakan_upload(dir_fw: Path, papan: Dict[str, object], desain: bytes, gambar: bytes, port: str) -> None:
     ok = False
     tmp = Path(tempfile.mkdtemp(prefix="tmp-", dir=str(CACHE)))
     try:
-        hasil = dir_fw / ".pio" / "build" / "mesin"
+        hasil = dir_fw / ".pio" / "build" / str(papan["env"])
         if firmware_usang(dir_fw, hasil / "firmware.bin"):
             upload["tahap"] = "Menyiapkan firmware (sekali saja)"
-            if not jalankan_catat([str(PIO), "run", "-d", str(dir_fw), "-e", "mesin"]):
+            if not jalankan_catat([str(PIO), "run", "-d", str(dir_fw), "-e", str(papan["env"])]):
                 return
             os.utime(str(hasil / "firmware.bin"))
         upload["tahap"] = "Menulis ke board di " + port
@@ -273,7 +275,7 @@ def kerjakan_upload(dir_fw: Path, desain: bytes, gambar: bytes, port: str) -> No
         (tmp / "gambar.bin").write_bytes(gambar)
         python_pio = next(p for p in (Path(str(PIO)).with_name("python.exe"), Path(str(PIO)).with_name("python")) if p.exists())
         ok = jalankan_catat([str(python_pio), str(AKAR / "web" / "flash.py"), port, str(hasil), str(tmp / "desain.bin"),
-                             str(tmp / "gambar.bin")])
+                             str(tmp / "gambar.bin"), str(papan["flash"])])
     except Exception as e:  # utas latar: galat harus sampai ke pengguna
         catat("\n%s: %s\n" % (type(e).__name__, e))
     finally:
@@ -300,6 +302,8 @@ def mulai_upload(isi: bytes) -> Tuple[int, Dict[str, object]]:
     papan = PAPAN.get(id_papan)
     if not papan:
         return 400, {"galat": "board tidak dikenal"}
+    if len(gambar) > papan["gambar"]:
+        return 400, {"galat": "gambar di desain ini %.1f MB, board ini hanya muat %.1f MB" % (len(gambar) / 1048576, papan["gambar"] / 1048576)}
     if port not in [p["port"] for p in daftar_port()]:
         return 400, {"galat": "port %s tidak ditemukan; periksa kabel USB" % port[:40]}
     if not kunci_upload.acquire(blocking=False):
@@ -317,7 +321,7 @@ def mulai_upload(isi: bytes) -> Tuple[int, Dict[str, object]]:
                                   % (papan["ver"], papan["w"], papan["h"])}
         desain = (tmp / "proyek.json").read_bytes()
         upload.update(jalan=True, ok=None, tahap="Memulai", log="")
-        threading.Thread(target=kerjakan_upload, args=(FIRMWARE / id_papan, desain, gambar, port), daemon=True).start()
+        threading.Thread(target=kerjakan_upload, args=(FIRMWARE, papan, desain, gambar, port), daemon=True).start()
         diserahkan = True
         return 202, {"mulai": True}
     finally:

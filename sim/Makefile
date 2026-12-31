@@ -41,8 +41,8 @@ $(APP)/ui.h: $(APP)/ui.c
 $(APP)/ui.o: $(APP)/ui.c $(APP)/ui.h conf$(V)/lv_conf.h
 	$(CC) $(CFLAGS) -Wall -Wextra -Werror -c $(APP)/ui_semua.c -o $@
 
-$(APP)/sim: $(APP)/ui.o main.c port_sdl_v8.c port_sdl_v9.c gambar.c ../aset/ui_hubungan.c ../aset/ui_efek.c gambar_pengganti.h port_sdl.h $(B)/liblvgl.a
-	$(CC) $(CFLAGS) -Wall $(UJI) -I$(APP) main.c port_sdl_v8.c port_sdl_v9.c gambar.c ../aset/ui_hubungan.c ../aset/ui_efek.c $(APP)/ui.o \
+$(APP)/sim: $(APP)/ui.o main.c port_sdl_v8.c port_sdl_v9.c gambar.c ../aset/ui_hubungan.c ../aset/ui_efek.c ../aset/ui_widget.c gambar_pengganti.h port_sdl.h $(B)/liblvgl.a
+	$(CC) $(CFLAGS) -Wall $(UJI) -I$(APP) main.c port_sdl_v8.c port_sdl_v9.c gambar.c ../aset/ui_hubungan.c ../aset/ui_efek.c ../aset/ui_widget.c $(APP)/ui.o \
 		$(B)/liblvgl.a $(LIBSDL) -lm -o $@
 
 # ---------- WebAssembly (Emscripten) ----------

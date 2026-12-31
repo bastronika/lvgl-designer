@@ -1,4 +1,4 @@
-/* Pemeriksa tulisan Lua untuk editor designer, dibangun sendiri sebagai WebAssembly
+/* Pemeriksa tulisan logika untuk editor designer, dibangun sendiri sebagai WebAssembly
  * kecil supaya kesalahan terlihat sambil mengetik. */
 #include <emscripten.h>
 #include <stdint.h>

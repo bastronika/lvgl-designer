@@ -15,13 +15,14 @@ void TAMC_GT911::begin(uint8_t _addr) {
 void TAMC_GT911::reset() {
   bool hasInt = pinInt != (uint8_t)-1;
   if (hasInt) pinMode(pinInt, OUTPUT);
-  pinMode(pinRst, OUTPUT);
+  bool hasRst = pinRst != (uint8_t)-1;
+  if (hasRst) pinMode(pinRst, OUTPUT);
   if (hasInt) digitalWrite(pinInt, 0);
-  digitalWrite(pinRst, 0);
+  if (hasRst) digitalWrite(pinRst, 0);
   delay(10);
   if (hasInt) digitalWrite(pinInt, addr==GT911_ADDR2);
   delay(1);
-  digitalWrite(pinRst, 1);
+  if (hasRst) digitalWrite(pinRst, 1);
   delay(5);
   if (hasInt) digitalWrite(pinInt, 0);
   delay(50);

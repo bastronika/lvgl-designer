@@ -11,11 +11,21 @@ body{background:var(--bg);display:grid;place-items:center;font:14px/1.4 system-u
 #canvas{display:block;width:var(--cw,auto)!important;height:var(--ch,auto)!important;image-rendering:pixelated;touch-action:none;outline:none;box-shadow:0 0 0 1px #2c4a40}
 #st{position:fixed;inset:0;display:grid;place-items:center;pointer-events:none}
 #st.galat{color:var(--red)}
-body{grid-template-rows:minmax(0,1fr) auto auto}
+body{grid-template-rows:auto minmax(0,1fr) auto auto}
+#lyr{grid-row:1}#canvas{grid-row:2}#io{grid-row:3}#log{grid-row:4}
+#lyr{width:100%;box-sizing:border-box;display:flex;align-items:center;gap:6px;padding:6px 12px;background:#101a17;border-bottom:1px solid #263731}#lyr[hidden]{display:none}
+#lyr select,#lyr button{font:inherit;color:#edf3f0;background:#16231f;border:1px solid #35504a;border-radius:5px;min-height:30px;padding:3px 10px;cursor:pointer}
+#lyr select{min-width:150px;max-width:50vw}#lyr :focus-visible{outline:2px solid #46c79b}
 #log{width:100%;max-height:7.5em;overflow:auto;box-sizing:border-box;padding:6px 10px;background:#07110e;border-top:1px solid #263731;font:12px/1.5 ui-monospace,Consolas,monospace;color:#d6e4dc;white-space:pre-wrap}
 #log:empty{display:none}
 #log .g{color:var(--red)}
-#io{width:100%;max-height:40vh;overflow:auto;box-sizing:border-box;display:flex;flex-wrap:wrap;gap:6px;padding:8px;background:#101a17;border-top:1px solid #263731}
+#io{width:100%;box-sizing:border-box;background:#101a17;border-top:1px solid #263731}
+#io .buka{display:flex;align-items:center;gap:8px;width:100%;border:0;border-radius:0;background:none;padding:8px 12px;text-align:left;min-height:36px}
+#io .buka:hover{background:#16231f}#io .buka span{color:#97aaa2}#io .buka u{margin-left:auto;text-decoration:none;color:#46c79b}
+#io .isi{max-height:38vh;overflow:auto;display:flex;flex-wrap:wrap;align-items:flex-start;gap:6px;padding:0 8px 8px}#io .isi[hidden]{display:none}
+#io .grup{border:1px solid #263731;border-radius:6px;padding:6px;display:grid;gap:4px}#io .grup>h4{margin:0 2px;font-size:13px;color:#edf3f0}
+#io .grup .k{border:0;border-left:3px solid #46c79b;border-radius:0;padding:1px 8px}#io .grup .k b{font-weight:400;min-width:58px}
+#io .pil{display:flex;gap:3px}#io .pil button{min-width:28px;padding:3px 6px}
 #io:empty{display:none}
 #io .k{display:flex;align-items:center;gap:8px;border:1px solid #263731;border-left:3px solid #f0a25c;border-radius:6px;padding:5px 10px;font-size:13px;color:#edf3f0;min-height:28px}
 #io .k.m{border-left-color:#46c79b}
@@ -27,6 +37,7 @@ body{grid-template-rows:minmax(0,1fr) auto auto}
 </style>
 </head>
 <body>
+<div id="lyr" hidden><label for="lyrP">Layar</label><button id="lyrM" title="Layar sebelumnya" aria-label="Layar sebelumnya">&lt;</button><select id="lyrP"></select><button id="lyrL" title="Layar berikutnya" aria-label="Layar berikutnya">&gt;</button><span id="lyrN"></span></div>
 <canvas id="canvas" tabindex="-1"></canvas>
 <div id="io" aria-label="Hardware tiruan"></div>
 <div id="log" role="log" aria-label="Catatan logika"></div>
@@ -40,7 +51,7 @@ function galat(t) { st.className = 'galat'; st.textContent = t; if (!st.isConnec
 /* Designer menyimpan proyeknya di localStorage; halaman ini membacanya dari sana. */
 function proyek() {
   try {
-    var p = JSON.parse(localStorage.getItem('lvgl-designer-v1')).proj;
+    var d = JSON.parse(localStorage.getItem('lvgl-designer-v1')), p = d.proj; p.cur = d.cur;
     p.img = JSON.parse(localStorage.getItem('lvgl-designer-v1-img')) || {};
     return p;
   } catch (e) { return null; }
@@ -53,14 +64,30 @@ function tampil(p) {
   var ke = ++urutan;
   Gambar.piksel(p).catch(function (e) { console.warn(e); return []; }).then(function (d) {
     if (ke !== urutan) return;  /* sudah ada perubahan yang lebih baru */
-    var q = Object.assign({}, p); delete q.img;
+    var q = Object.assign({}, p); delete q.img; delete q.cur;
     var b = Gambar.paket(d, 32), j;
     pasangIo(p); document.getElementById('log').textContent = '';
     j = salin(new TextEncoder().encode(JSON.stringify(q) + '\0'));
     var g = Module.ccall('sim_muat', 'string', ['number', 'number', 'number'], [j, salin(b), b.length]);
-    if (g) galat('Desain tidak bisa ditampilkan: ' + g); else { ioTampil.forEach(function (o) { if (o.awal) o.awal(); }); st.remove(); pas(); }
+    if (g) galat('Desain tidak bisa ditampilkan: ' + g); else { ioTampil.forEach(function (o) { if (o.awal) o.awal(); }); pasangLayar(p); st.remove(); pas(); }
   });
 }
+/* Mulai dari layar yang sedang dibuka di designer; sesudah itu pilihan di sini yang dipertahankan. */
+var layarId = [], kiniId = null, curLama = null, lyr = document.getElementById('lyr'), lyrP = document.getElementById('lyrP');
+function tandaiLayar(i) { if (i < 0) return; kiniId = layarId[i]; lyrP.selectedIndex = i; document.getElementById('lyrN').textContent = (i + 1) + ' dari ' + layarId.length; }
+function bukaLayar(i) { i = (i + layarId.length) % layarId.length; Module._sim_layar(i); tandaiLayar(i); }
+function pasangLayar(p) {
+  if (location.hash === '#potret') return;
+  layarId = p.screens.map(function (s) { return s.id; }); lyrP.textContent = '';
+  p.screens.forEach(function (s) { el('option', lyrP, s.name); });
+  var i = layarId.indexOf(p.cur !== curLama || kiniId === null ? p.cur : kiniId); curLama = p.cur;
+  lyr.hidden = layarId.length < 2; bukaLayar(Math.max(0, i));
+}
+lyrP.onchange = function () { bukaLayar(lyrP.selectedIndex); };
+document.getElementById('lyrM').onclick = function () { bukaLayar(lyrP.selectedIndex - 1); };
+document.getElementById('lyrL').onclick = function () { bukaLayar(lyrP.selectedIndex + 1); };
+/* Desain bisa pindah layar sendiri lewat tombol atau logika. */
+setInterval(function () { if (lyr.hidden || st.isConnected || document.activeElement === lyrP) return; var i = Module._sim_layar_kini(); if (i >= 0 && layarId[i] !== kiniId) tandaiLayar(i); }, 250);
 /* Catatan logika: diteruskan ke editor bila halaman ini dibuka di dalamnya, selain itu ditampilkan di sini. */
 window.logikaLapor = function (galat, t) {
   var induk = window.parent !== window && window.parent.logikaMasuk;
@@ -72,20 +99,37 @@ window.logikaLapor = function (galat, t) {
 };
 /* Untuk alat uji_logika: nilai hardware dari luar. */
 window.masukLogika = function (i, v) { Module._sim_masuk(i, v); };
+/* Serial mentah dari luar, untuk pengujian. */
+window.serialMasuk = function (port, b) { Module._sim_serial(port, salin(b), b.length); };
 /* Hardware tiruan: masukan digerakkan di sini, keluaran ditampilkan nilainya. */
 var ioNilai = {}, ioTampil = [];
 function angka(v) { return String(Math.round(v * 100) / 100); }
 window.ioKeluar = function (i, v, t) {
   var x = ioTampil[i]; if (!x) return;
+  if (x.setel && t === null) x.setel(v);
   x.teks.textContent = t !== null ? t : x.t === 'out' ? (v ? 'nyala' : 'mati') : angka(v) + (x.t === 'servo' ? '°' : x.t === 'ser' ? '' : '%');
   if (x.titik) x.titik.className = v ? 'on' : '';
 };
 function el(n, induk, isi) { var e = document.createElement(n); if (isi) e.textContent = isi; induk.append(e); return e; }
+/* Panel pengetes: tertutup bila hardware-nya banyak, supaya layar desain tetap jadi pusat perhatian. */
+var ioBuka = null;
+try { ioBuka = localStorage.getItem('lvgl-designer-v1-uji'); } catch (e) { /* tanpa penyimpanan */ }
 function pasangIo(p) {
-  var kotak = document.getElementById('io'); kotak.textContent = '';
-  ioTampil = (p.io || []).map(function (x, i) {
-    var masuk = x.t === 'in' || x.t === 'adc' || x.t === 'ser', k = el('div', kotak), o = { t: x.t };
-    k.className = 'k' + (masuk ? ' m' : ''); el('b', k, x.name);
+  var panel = document.getElementById('io'), io = p.io || [], grup = {}, jumlah = {}; panel.textContent = '';
+  ioTampil = []; if (!io.length) return;
+  var kepala = el('button', panel), kotak = el('div', panel); kepala.className = 'buka'; kotak.className = 'isi';
+  el('b', kepala, 'Uji data'); el('span', kepala, io.length + ' hardware tiruan, bukan bagian dari desain'); var tanda = el('u', kepala);
+  function buka(y) { kotak.hidden = !y; kepala.setAttribute('aria-expanded', y); tanda.textContent = y ? 'Tutup' : 'Buka'; if (!st.isConnected) pas(); }
+  kepala.onclick = function () { var y = kotak.hidden; ioBuka = y ? '1' : '0'; try { localStorage.setItem('lvgl-designer-v1-uji', ioBuka); } catch (e) { /* tanpa penyimpanan */ } buka(y); };
+  buka(ioBuka === null ? io.length <= 4 : ioBuka === '1');
+  /* lampu_utara, lampu_timur, ... menjadi satu kelompok "lampu". */
+  function awalan(n) { var k = n.lastIndexOf('_'); return k > 0 ? n.slice(0, k) : ''; }
+  io.forEach(function (x) { var a = awalan(x.name); if (a) jumlah[a] = (jumlah[a] || 0) + 1; });
+  ioTampil = io.map(function (x, i) {
+    var masuk = x.t === 'in' || x.t === 'adc' || x.t === 'ser', a = awalan(x.name), nama = x.name, induk = kotak;
+    if (jumlah[a] > 1) { if (!grup[a]) { grup[a] = el('div', kotak); grup[a].className = 'grup'; el('h4', grup[a], a); } induk = grup[a]; nama = x.name.slice(a.length + 1); }
+    var k = el('div', induk), o = { t: x.t };
+    k.className = 'k' + (masuk ? ' m' : ''); el('b', k, nama);
     function kirim(v) { ioNilai[x.id] = v; Module._sim_masuk(i, v); }
     if (x.t === 'in') {
       var tahan = el('button', k, 'Tekan'), kunci = el('button', k, 'Kunci');
@@ -96,12 +140,22 @@ function pasangIo(p) {
       kunci.setAttribute('aria-pressed', !!ioNilai[x.id]);
       o.awal = function () { kirim(ioNilai[x.id] || 0); };
     } else if (masuk) {
-      var a = Math.min(x.min, x.max), b = Math.max(x.min, x.max), g = el('input', k), t = el('span', k);
-      g.type = 'range'; g.min = a; g.max = b; g.step = (b - a) / 200 || 1; g.setAttribute('aria-label', x.name);
-      g.value = x.id in ioNilai ? ioNilai[x.id] : a; t.textContent = angka(+g.value);
-      g.oninput = function () { t.textContent = angka(+g.value); kirim(+g.value); };
-      if (x.t === 'adc' || x.id in ioNilai) o.awal = function () { kirim(+g.value); };
-      o.teks = t;
+      var min = Math.min(x.min, x.max), maks = Math.max(x.min, x.max), ada = x.id in ioNilai;
+      var bulat = x.t === 'ser' && min % 1 === 0 && maks % 1 === 0;
+      if (bulat && maks > min && maks - min <= 5) {
+        /* Sedikit pilihan bulat (fase, mode, lampu): tombol lebih jelas daripada slider. */
+        var pil = el('div', k), tombol = []; pil.className = 'pil'; o.teks = el('span', k); o.teks.hidden = true;
+        o.setel = function (v) { ioNilai[x.id] = v; tombol.forEach(function (t, n) { t.setAttribute('aria-pressed', min + n === v); }); };
+        for (var n = min; n <= maks; n++) (function (n) { var t = el('button', pil, String(n)); t.setAttribute('aria-label', x.name + ' ' + n); t.onclick = function () { o.setel(n); kirim(n); }; tombol.push(t); })(n);
+        if (ada) o.setel(ioNilai[x.id]);
+      } else {
+        var g = el('input', k), t = el('span', k);
+        g.type = 'range'; g.min = min; g.max = maks; g.step = bulat ? 1 : (maks - min) / 200 || 1; g.setAttribute('aria-label', x.name);
+        g.value = ada ? ioNilai[x.id] : min; t.textContent = ada || x.t === 'adc' ? angka(+g.value) : 'belum';
+        g.oninput = function () { t.textContent = angka(+g.value); kirim(+g.value); };
+        o.setel = function (v) { g.value = v; ioNilai[x.id] = v; }; o.teks = t;
+      }
+      if (x.t === 'adc' || ada) o.awal = function () { kirim(x.id in ioNilai ? ioNilai[x.id] : min); };
     }
     if (!masuk) { if (x.t === 'out') o.titik = el('i', k); o.teks = el('span', k); }
     return o;
@@ -136,7 +190,7 @@ var Module = {
 };
 /* Skala kanvas mengikuti jendela; SDL memetakan ulang koordinat sentuh. */
 function pas() {
-  var c = Module.canvas, k = Math.min(innerWidth / c.width, (innerHeight - document.getElementById('io').offsetHeight - document.getElementById('log').offsetHeight) / c.height);
+  var c = Module.canvas, k = Math.min(innerWidth / c.width, (innerHeight - lyr.offsetHeight - document.getElementById('io').offsetHeight - document.getElementById('log').offsetHeight) / c.height);
   if (k >= 2) k = Math.floor(k);  /* mulai 2x: kelipatan bulat agar piksel tetap kotak rata */
   document.documentElement.style.setProperty('--cw', Math.floor(c.width * k) + 'px');
   document.documentElement.style.setProperty('--ch', Math.floor(c.height * k) + 'px');

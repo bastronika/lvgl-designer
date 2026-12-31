@@ -17,7 +17,6 @@ use tauri::{ipc::Channel, State};
 const ALAMAT_DESAIN: u32 = 0x40_0000;
 const MAKS_DESAIN: usize = 0x8_0000 - 16;
 const ALAMAT_GAMBAR: u32 = 0x48_0000;
-const MAKS_GAMBAR: usize = 0x60_0000;
 
 macro_rules! firmware {
     ($papan:literal) => {
@@ -31,7 +30,7 @@ macro_rules! firmware {
 }
 
 type Bagian = (u32, &'static str, &'static [u8]);
-const FIRMWARE: &[(&str, [Bagian; 4])] = &[firmware!("esp32s3-800x480")];
+const FIRMWARE: &[(&str, [Bagian; 4])] = &[firmware!("esp32s3-800x480"), firmware!("waveshare-800x480"), firmware!("panlee-zx7d00ce01s")];
 const PAPAN: &str = include_str!("../../../aset/papan.json");
 
 #[derive(Default)]
@@ -45,6 +44,8 @@ pub struct Papan {
     h: u32,
     pin: Vec<u8>,
     pin_masuk: Vec<u8>,
+    /// Ukuran partisi gambar, dalam byte.
+    gambar: usize,
 }
 
 #[derive(Serialize)]
@@ -126,13 +127,13 @@ fn periksa(papan: &Papan, desain: &str) -> Result<(), String> {
 }
 
 /// Paket dari Gambar.paket() di aset/gambar.js, sudah lengkap dengan kepalanya.
-fn periksa_gambar(b: &[u8]) -> Result<(), String> {
+fn periksa_gambar(b: &[u8], maks: usize) -> Result<(), String> {
     let u32_di = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
     if b.len() < 32 || &b[..4] != b"BTRG" || u32_di(8) as usize != b.len() - 16 || u32_di(12) != crc32fast::hash(&b[16..]) {
         return Err("Paket gambar rusak.".into());
     }
-    if b.len() > MAKS_GAMBAR {
-        return Err(format!("Gambar di desain ini {:.1} MB, board hanya muat {} MB. Kurangi jumlah atau ukuran gambar.", b.len() as f64 / 1048576.0, MAKS_GAMBAR >> 20));
+    if b.len() > maks {
+        return Err(format!("Gambar di desain ini {:.1} MB, board hanya muat {:.1} MB. Kurangi jumlah atau ukuran gambar.", b.len() as f64 / 1048576.0, maks as f64 / 1048576.0));
     }
     Ok(())
 }
@@ -173,7 +174,7 @@ pub fn tulis(id: &str, port: &str, desain: &str, gambar: &[u8], kanal: &Channel<
     let papan = daftar_papan().remove(id).ok_or("Board tidak dikenal.")?;
     let (_, bagian) = FIRMWARE.iter().find(|f| f.0 == id).ok_or("Firmware board ini tidak ada.")?;
     periksa(&papan, desain)?;
-    periksa_gambar(gambar)?;
+    periksa_gambar(gambar, papan.gambar)?;
     let (_, info) = port_usb()?
         .into_iter()
         .find(|p| p.0 == port)
@@ -191,6 +192,11 @@ pub fn tulis(id: &str, port: &str, desain: &str, gambar: &[u8], kanal: &Channel<
     // verify = periksa MD5 setelah menulis, skip = lewati bagian yang MD5-nya sudah sama.
     let mut f = Flasher::connect(koneksi, true, true, true, Some(Chip::Esp32s3), Some(460_800))
         .map_err(|e| format!("Board tidak merespons sebagai ESP32-S3. ({e})"))?;
+
+    let flash = f.device_info().map_err(|e| format!("Board tidak bisa dibaca. ({e})"))?.flash_size.size() as usize;
+    if flash < ALAMAT_GAMBAR as usize + papan.gambar {
+        return Err(format!("Flash board ini hanya {} MB, kurang untuk {}. Periksa jenis board yang dipilih.", flash >> 20, papan.nama));
+    }
 
     let data = bungkus(desain.as_bytes());
     let mut segmen: Vec<Segment> = bagian.iter().map(|b| Segment::new(b.0, b.2)).collect();
@@ -253,22 +259,23 @@ mod uji {
     #[test]
     fn paket_gambar() {
         let mut b = paket_kosong();
-        assert!(periksa_gambar(&b).is_ok());
+        assert!(periksa_gambar(&b, 1000).is_ok());
         b[20] = 1;
-        assert!(periksa_gambar(&b).is_err());
-        assert!(periksa_gambar(b"BTRG").is_err());
+        assert!(periksa_gambar(&b, 1000).is_err());
+        assert!(periksa_gambar(b"BTRG", 1000).is_err());
+        assert!(periksa_gambar(&paket_kosong(), 31).is_err());
     }
 
     #[test]
     fn partisi_sesuai() {
         // Tabel partisi biner: entri 32 byte, alamat di +4, ukuran di +8, nama di +12.
-        for (_, bagian) in FIRMWARE {
+        for (id, bagian) in FIRMWARE {
             let cari = |n: &[u8]| {
                 let e = bagian[1].2.chunks(32).find(|e| e[12..].starts_with(n)).unwrap();
                 (u32::from_le_bytes(e[4..8].try_into().unwrap()), u32::from_le_bytes(e[8..12].try_into().unwrap()) as usize)
             };
             assert_eq!(cari(b"desain"), (ALAMAT_DESAIN, MAKS_DESAIN + 16));
-            assert_eq!(cari(b"gambar"), (ALAMAT_GAMBAR, MAKS_GAMBAR));
+            assert_eq!(cari(b"gambar"), (ALAMAT_GAMBAR, daftar_papan()[*id].gambar));
         }
     }
 

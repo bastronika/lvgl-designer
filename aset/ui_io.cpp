@@ -1,11 +1,55 @@
 /* Akses pin untuk ui_hubungan.c di ESP32 (Arduino core 2.x dan 3.x).
  * Panggil ui_io_baca() terus dari loop(). */
 #include <Arduino.h>
+#include <nvs.h>
 #include "ui_hubungan.h"
 
 /* Ganti di proyek Anda bila perlu. */
 extern "C" __attribute__((weak)) void ui_backlight(float persen) { (void)persen; }
+/* Baris serial "@nama=nilai": perintah untuk firmware, bukan data desain. */
+extern "C" __attribute__((weak)) void ui_perintah(const char *nama, double nilai) { (void)nama; (void)nilai; }
 extern "C" __attribute__((weak)) bool ui_io_pin_boleh(int pin, bool keluaran) { (void)pin; (void)keluaran; return true; }
+
+/* Simpanan simpan() dan ingat() pada logika: di flash, tetap ada setelah listrik mati. */
+extern "C" bool logika_ingat(const char *nama, double *v)
+{
+    nvs_handle_t h;
+    size_t n = sizeof(*v);
+    if (nvs_open("logika", NVS_READONLY, &h) != ESP_OK) return false;
+    bool ok = nvs_get_blob(h, nama, v, &n) == ESP_OK && n == sizeof(*v);
+    nvs_close(h);
+    return ok;
+}
+extern "C" bool logika_simpan(const char *nama, double v)
+{
+    nvs_handle_t h;
+    if (nvs_open("logika", NVS_READWRITE, &h) != ESP_OK) return false;
+    bool ok = nvs_set_blob(h, nama, &v, sizeof(v)) == ESP_OK && nvs_commit(h) == ESP_OK;
+    nvs_close(h);
+    return ok;
+}
+
+/* serial_buka() pada logika: byte mentah untuk protokol sendiri. Selama serial USB
+ * dipakai begitu, baris "nama=nilai" tidak dikirim; perintah "@nama=nilai" tetap dibaca. */
+extern "C" __attribute__((weak)) void logika_serial_masuk(int port, const uint8_t *d, size_t n) { (void)port; (void)d; (void)n; }
+static bool mentah_usb, mentah_pin;
+extern "C" bool logika_serial_buka(int port, int baud, int rx, int tx)
+{
+    if (port == 0) {
+        if (baud != 115200) Serial.updateBaudRate(baud);
+        return mentah_usb = true;
+    }
+    if (rx == tx || !ui_io_pin_boleh(rx, false) || !ui_io_pin_boleh(tx, true)) return false;
+    if (mentah_pin) Serial1.end();
+    Serial1.setRxBufferSize(4096);
+    Serial1.begin(baud, SERIAL_8N1, rx, tx);
+    return mentah_pin = true;
+}
+extern "C" void logika_serial_kirim(int port, const uint8_t *d, size_t n)
+{
+    if (port == 0) Serial.write(d, n);
+    else if (mentah_pin) Serial1.write(d, n);
+}
 
 static bool aktif[UI_MAKS_IO];
 static int8_t kanal[UI_MAKS_IO];
@@ -87,6 +131,7 @@ extern "C" void ui_io_tulis(int i, const ui_io_t *p, double v, const char *teks)
         case UI_IO_SERVO: tulis_pwm(i, p->pin, 50, (500 + v * 2000 / 180) / 20000); break;
         case UI_IO_BL: ui_backlight(v); break;
         case UI_IO_SER:
+            if (mentah_usb) break;
             if (teks) Serial.printf("%s=%s\n", p->nama, teks);
             else Serial.printf("%s=%g\n", p->nama, v);
             break;
@@ -98,8 +143,16 @@ static void baca_serial()
 {
     static char b[80];
     static size_t n;
+    uint8_t d[128];
+    size_t isi = 0;
+    for (int k; mentah_pin && (k = Serial1.available()) > 0;)
+        logika_serial_masuk(1, d, Serial1.read(d, min(k, (int)sizeof(d))));
     while (Serial.available()) {
         char c = Serial.read();
+        if (mentah_usb) {
+            d[isi++] = c;
+            if (isi == sizeof(d) || !Serial.available()) { logika_serial_masuk(0, d, isi); isi = 0; }
+        }
         if (c != '\n' && c != '\r') {
             if (n < sizeof(b)) b[n++] = c; /* baris kepanjangan diabaikan di bawah */
             continue;
@@ -113,6 +166,8 @@ static void baca_serial()
         *s++ = 0;
         double v = strtod(s, &akhir);
         if (akhir == s || v != v) continue;
+        if (b[0] == '@') { ui_perintah(b + 1, v); continue; }
+        if (mentah_usb) continue;
         for (int i = 0; i < ui_hub_jumlah_io(); i++) {
             const ui_io_t *q = ui_hub_io(i);
             if (q->jenis == UI_IO_SER && strcmp(q->nama, b) == 0) ui_hub_masuk(i, v);

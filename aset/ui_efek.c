@@ -1,5 +1,6 @@
 /* Lihat ui_efek.h. */
 #include "ui_efek.h"
+#include "ui_widget.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -70,12 +71,15 @@ static void maju_masuk(void * a, int32_t v)
 /* ---------- mengisi dan mengetik ---------- */
 static int32_t nilai_kini(lv_obj_t * o)
 {
+    double v;
+    if(ui_widget_nilai(o, &v)) return (int32_t)v;
     return tipe(o, &lv_slider_class) ? lv_slider_get_value(o) : tipe(o, &lv_bar_class) ? lv_bar_get_value(o) : lv_arc_get_value(o);
 }
 
 static void atur(keadaan_t * k, int32_t v)
 {
-    if(tipe(k->o, &lv_slider_class)) lv_slider_set_value(k->o, v, LV_ANIM_OFF);
+    if(ui_widget_atur(k->o, v)) { }
+    else if(tipe(k->o, &lv_slider_class)) lv_slider_set_value(k->o, v, LV_ANIM_OFF);
     else if(tipe(k->o, &lv_bar_class)) lv_bar_set_value(k->o, v, LV_ANIM_OFF);
     else lv_arc_set_value(k->o, v);
     k->terakhir = nilai_kini(k->o);
@@ -251,9 +255,11 @@ static void jalankan(keadaan_t * k)
             if(n) { tulis_huruf(k, 0); mulai_anim(k, ketik, 0, n, n * 55, t, lv_anim_path_linear, false); }
         }
     }
-    else if(e->isi && (tipe(k->o, &lv_slider_class) || tipe(k->o, &lv_bar_class) || tipe(k->o, &lv_arc_class))) {
+    else if(e->isi && (tipe(k->o, &lv_slider_class) || tipe(k->o, &lv_bar_class) || tipe(k->o, &lv_arc_class) || ui_widget_nilai(k->o, NULL))) {
         k->tujuan = nilai_kini(k->o);
-        k->awal = tipe(k->o, &lv_slider_class) ? lv_slider_get_min_value(k->o) : tipe(k->o, &lv_bar_class) ? lv_bar_get_min_value(k->o) : lv_arc_get_min_value(k->o);
+        k->awal = tipe(k->o, &lv_slider_class) ? lv_slider_get_min_value(k->o) : tipe(k->o, &lv_bar_class) ? lv_bar_get_min_value(k->o) : tipe(k->o, &lv_arc_class) ? lv_arc_get_min_value(k->o) : 0;
+        double a, b;
+        if(ui_widget_rentang(k->o, &a, &b)) k->awal = (int32_t)a;
         k->mengisi = true;
         atur(k, k->awal);
         mulai_anim(k, maju_isi, 0, 1024, 900, t, lv_anim_path_ease_out, false);

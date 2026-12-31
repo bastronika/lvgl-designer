@@ -26,6 +26,7 @@ assert(asli.includes('img_a_480x320') && asli.includes('LV_GRAD_DIR_HOR'));
 {
   const l = D.rapikan({ ...structuredClone(p), logika: [{ nama: 'a.lua', isi: 'x = 1\r\ny = "\\"' }, { nama: 'A.lua', isi: '' }, { nama: '../b.lua', isi: '' }, { nama: 'c.txt', isi: '' }, null, { nama: 'd.lua', isi: 5 }, { nama: 'e.lua', isi: 'x'.repeat(65537) },
     ...Array.from({ length: 40 }, (_, i) => ({ nama: `n${i}.lua`, isi: '-'.repeat(20000) }))] }).logika;
+  assert.deepStrictEqual(D.rapikan({ ...structuredClone(p), logika: ['fase.c', 'ui.c', 'ui_logika.c', 'FASE.C', 'x.cpp'].map(nama => ({ nama, isi: '' })) }).logika.map(x => x.nama), ['fase.c']);
   assert.deepStrictEqual(l[0], { nama: 'a.lua', isi: 'x = 1\ny = "\\"' });
   assert.deepStrictEqual(l.slice(1).map(x => x.nama), Array.from({ length: 9 }, (_, i) => `n${i}.lua`));
   assert.deepStrictEqual(D.rapikan({ ...structuredClone(p), logika: 'x' }).logika, []);

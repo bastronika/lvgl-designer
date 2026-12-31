@@ -51,7 +51,7 @@ claude mcp add --scope user lvgl-designer "<lokasi aplikasi>" mcp
 ```
 
 Claude lalu bisa membaca dan mengubah desain yang sedang terbuka, melihat
-hasilnya sebagai gambar dari LVGL asli, menulis dan mencoba logika Lua, menyimpan kode C dan proyek, dan
+hasilnya sebagai gambar dari LVGL asli, menulis dan mencoba logika, menyimpan kode C dan proyek, dan
 mengunggah ke board. Tiap perubahan tampil di kanvas dan bisa dibatalkan dengan
 Ctrl+Z. Aplikasi dibuka otomatis bila belum berjalan.
 
@@ -59,6 +59,47 @@ Aksesnya mati sampai diizinkan. Sambungannya hanya lewat 127.0.0.1 dan memakai
 token acak yang berganti setiap aplikasi dibuka. Kodenya di
 `aplikasi/src-tauri/src/mcp.rs`; uji dengan `node aplikasi/uji_mcp.mjs` setelah
 `cargo tauri build`.
+
+## Widget tambahan
+
+Selain widget bawaan LVGL ada tujuh widget dari `aset/ui_widget.c/.h`, yang
+tampil dan bekerja sama di LVGL 8 dan 9:
+
+| Palet | Kegunaan |
+|---|---|
+| Gauge | Jarum ukur dengan angka skala, satuan, dan daerah merah |
+| Table | Tabel; satu baris teks per baris, kolom dipisah `|`, baris dibagi rata |
+| Line | Garis datar, tegak, atau miring; bisa putus-putus dan berpanah |
+| QRCode | Kode QR; teksnya bisa diganti saat berjalan |
+| Spinbox | Angka dengan tombol kurang dan tambah, boleh desimal |
+| Calendar | Kalender untuk memilih tanggal |
+| ButtonGroup | Deretan tombol, satu yang terpilih |
+
+Dari logika: `nilai()`, `atur()`, `teks()`, dan `tulis()` berlaku seperti biasa,
+dan `isi_sel("Tabel", baris, kolom, teks)` mengisi satu sel (dihitung dari 0).
+Kalender memakai angka `20261231`. Berkasnya ikut tersimpan lewat *Simpan kode*.
+QRCode membutuhkan `LV_USE_QRCODE 1` di `lv_conf.h`; gambar QR di kanvas hanya
+gambaran, yang bisa dipindai ada di simulator dan di alat.
+
+Untuk panel lalu lintas ada enam widget lagi dari berkas yang sama:
+
+| Palet | Kegunaan |
+|---|---|
+| TrafficLight | Kepala lampu tiga warna, bulat atau panah, tegak atau mendatar |
+| Pedestrian | Lampu pejalan kaki |
+| Countdown | Angka tujuh ruas, 1 sampai 4 digit; di bawah 0 = padam |
+| Intersection | Peta simpang tiga atau empat dengan lampu tiap lengan |
+| PhaseDiagram | Diagram fase, `nama|H20,K3,M37` per baris, dengan penunjuk detik berjalan |
+| SiteGraphic | Denah simpang rinci: lajur dan arahnya, detektor, penyeberangan, arus hijau yang bergerak, fase |
+
+Nilai lampu: 0 padam, 1 merah, 2 kuning, 3 hijau, 4 kuning kedip, 5 merah kedip,
+6 hijau kedip. Contoh dari logika: `atur("Lampu", 3)`, `tulis("Lampu", "kuning kedip")`,
+`tulis("Simpang", "3131")` (searah jarum jam dari atas), `isi_sel("Simpang", 0, 0, "hijau")`.
+Lajur SiteGraphic ditulis dari kiri pengemudi, dipisah spasi: `<` kiri, `^` lurus,
+`>` kanan, misalnya `<^ ^ >`. Tanda yang berulang juga memulai lajur baru. `tulis("Denah", "331,1,331,1")` mengganti lampu,
+`atur("Denah", 2)` menampilkan fase B, `isi_sel("Denah", 0, 1, "terisi")` menyalakan
+detektor, dan `isi_sel("Denah", 0, 0, "jalan")` menyalakan penyeberangan.
+Widget ini hanya menampilkan; pengaman lampu tetap tugas pengendalinya.
 
 ## Hubungan dan hardware
 
@@ -69,51 +110,91 @@ diteruskan berantai. Atur di panel *Properti* (dari widget) atau *Hardware*
 input digital, input analog, dan data serial.
 
 Data serial memakai baris `nama=nilai` lewat USB, 115200 baud, dua arah:
-mengirim `suhu=25.5` mengisi data bernama `suhu`.
+mengirim `suhu=25.5` mengisi data bernama `suhu`. Pada firmware siap pakai,
+`@layar=2` membuka layar kedua tanpa mengubah desain.
 
 Simulator menampilkan hardware tiruan di bawah layar. Untuk proyek sendiri,
 *Simpan kode* menyertakan `ui_hubungan.c/.h` (tanpa ketergantungan chip) dan
 `ui_io.cpp` (Arduino ESP32); panggil `ui_io_baca()` terus dari `loop()`.
 Pin yang bebas di tiap board dicatat di `aset/papan.json`.
 
-## Logika (Lua)
+## Logika
 
 Untuk perilaku yang tidak cukup dengan hubungan, seperti urutan waktu, mode, dan
-pengaman, tekan **Logika** (Ctrl+E). Logika ditulis dalam Lua, dipecah menjadi
-beberapa berkas, disimpan di dalam proyek, dan langsung berjalan di simulator
-maupun di board tanpa kompilasi.
+pengaman, tekan **Logika** (Ctrl+E). Logika ditulis dengan **gaya C** seperti sketsa
+Arduino, dipecah menjadi beberapa berkas, disimpan di dalam proyek, dan langsung
+berjalan di simulator maupun di board tanpa kompilasi.
 
-```lua
--- fase.lua
-FASE = { {'Hijau', 5000}, {'Kuning', 2000}, {'Merah', 5000} }
+```c
+// fase.c
+struct Fase { String nama; int lama; };
+Fase FASE[] = { {"Hijau", 5000}, {"Kuning", 2000}, {"Merah", 5000} };
+int fase = 0;
 
-jalankan(function()
-  while true do
-    for _, f in ipairs(FASE) do
-      tulis('LabelFase', f[1])
-      tunggu(f[2])
-    end
-  end
-end)
+void berhenti() { atur("relay", false); }
 
-saat('TombolStop', 'klik', function() atur('relay', false) end)
+void setup() {
+  saat("TombolStop", "klik", berhenti);
+}
+
+void loop() {
+  tulis("LabelFase", FASE[fase].nama);
+  tunggu(FASE[fase].lama);
+  fase = (fase + 1) % panjang(FASE);
+}
 ```
 
 Widget, layar, dan hardware disebut dengan namanya. Semua perintah ada di panel
 **Perintah** editor. Editornya punya saran ketik, pemeriksaan kesalahan sambil
 mengetik, pencarian di semua berkas, serta simulator dan catatan di sampingnya.
 
-* Berkas dijalankan berurutan sekali saat mulai dan berbagi variabel global.
+* Yang dikenal: `int float bool char String uint8_t` dan kawan-kawan, `struct`,
+  `enum`, `typedef`, `#define NAMA nilai`, larik, semua perulangan, `switch`, `?:`,
+  dan fungsi tanpa nama `[](int v) { ... }`. Hasil hitungnya sama dengan C: `5 / 2`
+  adalah 2, 0 berarti salah, dan larik dihitung dari 0. `delay()`, `millis()`,
+  `printf()`, `snprintf()`, dan `Serial.println()` juga dikenali.
+* Yang belum ada: penunjuk ke variabel biasa, `goto`, `union`, `class`, `#if`, dan
+  makro dengan isian. Hitungan `int` memakai 64 bit; jenis yang lebih kecil
+  (`uint8_t`, `int16_t`, `uint32_t`, ...) dipotong saat disimpan.
+* Melewati batas larik dan membagi dengan nol dilaporkan beserta barisnya.
+* Berkas `.lua` (Lua 5.4) tetap bisa dipakai, juga bersama berkas `.c`: fungsi dan
+  variabel di luar fungsi saling terlihat.
+* Berkas dijalankan berurutan sekali saat mulai, lalu `setup()` dan `loop()`.
 * Kesalahan menghentikan **seluruh** logika setelah `saat_galat()` dijalankan.
   Di board, pesannya tampil di bawah layar dan di serial.
 * Satu panggilan yang berjalan terlalu lama tanpa `tunggu()` dihentikan; memori
-  logika paling banyak 1 MB. `io`, `os`, `require`, dan `pcall` tidak tersedia.
+  logika paling banyak 1 MB. Di Lua, `io`, `os`, `require`, dan `pcall` tidak tersedia.
+* `simpan("nama", angka)` dan `ingat("nama", bawaan)` menyimpan angka yang tetap
+  ada setelah alat dimatikan (flash di ESP32, penyimpanan peramban di simulator).
+* `serial_buka(1, fungsi, 115200, 18, 17)` menerima byte mentah untuk protokol buatan
+  sendiri, dan `serial_kirim(1, data)` mengirimnya. Serial 1 memakai pasangan pin
+  (terima, kirim); serial 0 adalah USB, dan selama dibuka baris `nama=nilai` tidak
+  dikirim. `terima("nama", nilai)` meneruskan hasilnya ke hardware serial di desain.
 * Untuk alat yang menyangkut keselamatan, pengaman utamanya tetap harus ada di
   perangkat keras atau pengendali terpisah, bukan hanya di skrip ini.
 * Kode C yang disimpan menyertakan `ui_logika.c`, `ui_lua.c`, dan `logika.h`.
   Buat fungsi `logika_lapor()` sendiri untuk melihat catatan dan galatnya.
 
-Penjalannya `mesin/logika.c`, di atas Lua 5.4.9 (`mesin/lua/`, lisensi MIT).
+Penjalannya `mesin/logika.c`, di atas Lua 5.4.9 (`mesin/lua/`, lisensi MIT). Berkas `.c`
+diterjemahkan `mesin/gaya_c.h` saat dimuat, dengan pembantu di `mesin/gaya_c.lua`.
+
+## Menyusun di kanvas
+
+Saat widget dipindah, diubah ukurannya, atau diseret dari palet, tepi dan garis
+tengahnya menempel ke widget tetangga, induk, dan layar. Garis pandu menunjukkan
+sasarannya: segitiga untuk garis tengah, kotak untuk tepi. **Snap** atau F3
+menghidupkan dan mematikannya; tahan Alt untuk melepas sementara. Bila tidak ada
+sasaran di dekatnya, posisi mengikuti Grid.
+
+Layar dihapus dengan tombol × di tabnya; Ctrl+Z mengembalikannya.
+
+Widget kecil dipindah dengan menyeret isinya atau label namanya. Semua batas
+kolom dan baris bisa diseret; klik dua kali mengembalikan ukuran bawaan.
+
+Zoom dengan Ctrl+roda mouse, tepat ke titik di bawah kursor, atau dengan tombol
+−/+ di atas dan Ctrl + `+` / `-`. Ctrl+0 menyesuaikan ke area dan Ctrl+1 kembali
+ke 100%. Geser kanvas dengan menyeret tombol tengah mouse, atau tahan Spasi lalu
+seret.
 
 ## Gaya modern
 
@@ -164,9 +245,14 @@ firmware board. `mesin/mesin.c` dan `gen()` di `index.html` harus menghasilkan
 tampilan yang sama; setiap mengubah salah satunya, jalankan:
 
 ```bash
-python mesin/uji.py      # bandingkan kode C dan mesin piksel demi piksel, dan uji logika Lua, LVGL 8 dan 9
+python mesin/uji.py      # bandingkan kode C dan mesin piksel demi piksel, dan uji logika, LVGL 8 dan 9
+python mesin/uji_gaya_c.py  # bandingkan logika gaya C dengan compiler C sungguhan
 python mesin/uji_kode.py # kompilasi tiap berkas kode C sendiri-sendiri, jalankan ekspor berlogika
 node web/uji_editor.mjs  # uji editor logika di Edge atau Chrome
+node web/uji_kanvas.mjs  # uji ukuran area, memindah, dan snap di kanvas
+node web/uji_simulator.mjs  # uji pilihan layar dan panel data tiruan di simulator
+node web/uji_widget.mjs     # uji widget tambahan di kanvas, LVGL 8, dan LVGL 9
+node web/uji_lalulintas.mjs # uji widget lalu lintas
 ```
 
 ```bash
@@ -215,10 +301,26 @@ Board yang didukung ada di `aset/papan.json`:
 | Board | LVGL | Ukuran desain |
 | --- | --- | --- |
 | ESP32-S3 RGB 800x480 + GT911 (flash 16 MB, PSRAM OPI 8 MB) | 9 (9.5.0) | 800x480 |
+| Waveshare ESP32-S3-Touch-LCD 4.3, 4.3B, 5, 7 (versi 800x480) | 9 (9.5.0) | 800x480 |
+| Panlee ZX7D00CE01S 7 inci | 9 (9.5.0) | 800x480 |
 
-Menambah board: buat proyek PlatformIO di `firmware/<id>/` dengan env `mesin`
-dan tabel partisi yang sama, sesuaikan `panel.cpp`, lalu daftarkan di
-`papan.json`. `web/flash.py` saat ini khusus ESP32-S3 dengan flash 16 MB.
+Pilih board di panel *Hardware* atau di dialog Upload; pilihannya menentukan pin
+yang bebas. Pin dan waktu sinyal dua board terakhir diambil dari definisi resmi
+pembuatnya, tetapi belum dicoba di alatnya. Catatan:
+
+* Waveshare: backlight hanya bisa nyala atau mati. Tempat gambar 3,5 MB karena
+  sebagian edisinya memakai flash 8 MB. GPIO 15 dan 16 terhubung ke chip RS485
+  (4.3 dan 7) atau CAN (5), GPIO 11 sampai 13 ke kartu SD. Versi 1024x600 belum didukung.
+* Data serial memakai UART0 (GPIO 43/44), bukan USB bawaan ESP32-S3. Pakai port
+  bertanda UART, atau adaptor USB-UART bila board tidak punya.
+
+Menambah board: tambahkan pinnya di `src/papan.h`, env baru di `platformio.ini`,
+lalu daftarkan di `papan.json` dan di `FIRMWARE` pada `aplikasi/src-tauri/src/papan.rs`.
+Periksa dengan `python web/uji_papan.py`.
+
+Selagi desain dimuat, panel menampilkan layar pembuka dari `src/pembuka.h`.
+Berkas itu dibuat oleh `buat_pembuka.py`; ubah skripnya untuk mengganti logo
+atau tulisannya, lalu bangun ulang firmware.
 
 Upload hanya diterima dari komputer tempat server berjalan, walaupun designer
 dibuka untuk jaringan. Widget Image tampil sebagai papan catur, dan event

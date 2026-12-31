@@ -6,6 +6,7 @@
 #include <lvgl.h>
 #include "mesin.h"
 #include "panel.h"
+#include "pembuka.h"
 #include "ui_hubungan.h"
 #include "logika.h"
 
@@ -13,7 +14,7 @@ SET_LOOP_TASK_STACK_SIZE(48 * 1024); /* setup() ikut memakai tumpukan ini; mesin
 
 static uint32_t detak() { return millis(); }
 
-/* Logika Lua: memorinya di PSRAM, catatannya ke serial, galatnya juga ke layar. */
+/* Logika pengguna: memorinya di PSRAM, catatannya ke serial, galatnya juga ke layar. */
 extern "C" void *logika_realloc(void *p, size_t n) { return heap_caps_realloc(p, n, MALLOC_CAP_SPIRAM); }
 
 extern "C" void logika_lapor(bool galat, const char *teks)
@@ -80,10 +81,44 @@ static const char *muat_desain()
     return galat;
 }
 
+/* "@layar=2" lewat serial: buka layar kedua, untuk mencoba desain dari komputer. */
+extern "C" void ui_perintah(const char *nama, double nilai)
+{
+    if (strcmp(nama, "layar") != 0) return;
+    lv_obj_t *l = mesin_layar((int)nilai - 1);
+    if (l) lv_screen_load(l);
+    Serial.printf("@layar=%d\n", l ? (int)nilai : 0);
+}
+
+/* Layar pembuka selagi desain dimuat. Piksel dibuka dari pembuka.h ke PSRAM;
+ * NULL bila memori habis, dan panel tetap gelap sampai desain siap. */
+static lv_obj_t *pembuka_tampilkan(uint16_t **piksel)
+{
+    static lv_image_dsc_t d;
+    const uint32_t n = PEMBUKA_LEBAR * PEMBUKA_TINGGI;
+    uint16_t *p = *piksel = (uint16_t *)ps_malloc(n * 2);
+    if (!p) return NULL;
+    uint32_t j = 0;
+    for (size_t i = 0; i + 1 < sizeof(pembuka_isi); i += 2)
+        for (uint8_t k = pembuka_isi[i]; k && j < n; k--) p[j++] = pembuka_palet[pembuka_isi[i + 1]];
+    d.header.magic = LV_IMAGE_HEADER_MAGIC;
+    d.header.cf = LV_COLOR_FORMAT_RGB565;
+    d.header.w = PEMBUKA_LEBAR;
+    d.header.h = PEMBUKA_TINGGI;
+    d.header.stride = PEMBUKA_LEBAR * 2;
+    d.data = (const uint8_t *)p;
+    d.data_size = n * 2;
+    lv_obj_t *o = lv_image_create(lv_screen_active());
+    lv_image_set_src(o, &d);
+    lv_refr_now(NULL);
+    backlight_nyalakan();
+    return o;
+}
+
 void setup()
 {
+    Serial.setRxBufferSize(4096); /* data tetap utuh walau satu bingkai lama digambar */
     Serial.begin(115200);
-    delay(200);
     Serial.printf("\nBastronika LVGL Designer - LVGL %d.%d.%d\n",
                   LVGL_VERSION_MAJOR, LVGL_VERSION_MINOR, LVGL_VERSION_PATCH);
     lv_init();
@@ -91,9 +126,18 @@ void setup()
     if (!layar_siapkan()) {
         while (true) delay(1000);
     }
+    /* Ribuan objek kecil milik LVGL masuk ke PSRAM. Kalau tidak, desain besar
+     * menghabiskan SRAM dan driver (backlight, PWM) gagal dipasang. Batas 0 juga
+     * lebih cepat daripada mencari celah kecil di SRAM lebih dulu. */
+    heap_caps_malloc_extmem_enable(0);
+    uint16_t *piksel;
+    lv_obj_t *pembuka = pembuka_tampilkan(&piksel);
+    Serial.printf("Pembuka: %u ms\n", (unsigned)millis());
     sentuh_siapkan();
     uint32_t t = millis();
     const char *galat = muat_desain();
+    if (pembuka) lv_obj_delete(pembuka);
+    free(piksel);
     if (galat) {
         lv_obj_t *l = lv_label_create(lv_screen_active());
         lv_label_set_text_fmt(l, "Bastronika LVGL Designer\n\n%s", galat);
@@ -102,7 +146,7 @@ void setup()
     }
     Serial.printf("Desain: %s (%u ms)\n", galat ? galat : "OK", (unsigned)(millis() - t));
     lv_timer_handler(); /* gambar dulu, baru nyalakan backlight */
-    backlight_nyalakan();
+    if (!pembuka) backlight_nyalakan();
     Serial.printf("UI siap. SRAM bebas %u B, PSRAM bebas %u B, sisa tumpukan %u B\n",
                   (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)ESP.getFreePsram(),
                   (unsigned)uxTaskGetStackHighWaterMark(NULL));
